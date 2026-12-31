@@ -1,0 +1,8 @@
+{
+  "name": "FamoHUB — Integrated Mushroom Management System",
+  "description": "Sistem manajemen budidaya jamur tiram terintegrasi multi-tenant dengan operasional kumbung, transaksi, invoice PDF, akuntansi double-entry, profit sharing, dan simulasi laba.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

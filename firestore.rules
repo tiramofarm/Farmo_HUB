@@ -1,0 +1,1621 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 4.1: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // GLOBAL HARDENED PRIMITIVES
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Fungsi pengunci tunggal Founder resmi (eksklusif Google verified tiramofarm@gmail.com)
+    function isFounder() {
+      return isSignedIn()
+        && request.auth.token.email != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.lower() == 'tiramofarm@gmail.com';
+    }
+
+    function isSuperAdmin() {
+      return isFounder();
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isNonEmptyString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isBoundedString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isIsoDate(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isHexColor(val) {
+      return val is string && val.size() == 7 && val.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    // =========================================================================
+    // MASTER GATE: TENANT MEMBERSHIP & RBAC HELPERS
+    // =========================================================================
+    function memberPath(tenantId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid);
+    }
+
+    function memberData(tenantId) {
+      return get(memberPath(tenantId)).data;
+    }
+
+    function isActiveMember(tenantId) {
+      return isSignedIn()
+        && exists(memberPath(tenantId))
+        && (!('isActive' in memberData(tenantId)) || memberData(tenantId).isActive != false)
+        && (!('status' in memberData(tenantId)) || !(memberData(tenantId).status.lower() in ['suspended', 'inactive']));
+    }
+
+    function isTenantMember(tenantId) {
+      return isActiveMember(tenantId);
+    }
+
+    function tenantRole(tenantId) {
+      return memberData(tenantId).role is string ? memberData(tenantId).role.lower() : '';
+    }
+
+    function isPrimaryWorkspace(tenantId) {
+      return tenantId == 'tiramo-farm';
+    }
+
+    function isSuperAdminPrimary(tenantId) {
+      return isSuperAdmin() && isPrimaryWorkspace(tenantId);
+    }
+
+    function isTenantInitialProvision(tenantId) {
+      return isSuperAdmin()
+        && !exists(/databases/$(database)/documents/tenants/$(tenantId))
+        && existsAfter(/databases/$(database)/documents/tenants/$(tenantId));
+    }
+
+    function isManagement(tenantId) {
+      return isSuperAdmin() || (
+        isActiveMember(tenantId) &&
+        tenantRole(tenantId) in ['management', 'admin', 'owner']
+      );
+    }
+
+    function isPengelola(tenantId) {
+      return isActiveMember(tenantId) && tenantRole(tenantId) == 'pengelola';
+    }
+
+    function isInvestor(tenantId) {
+      return isActiveMember(tenantId) && tenantRole(tenantId) == 'investor';
+    }
+
+    function memberInvestorId(tenantId) {
+      return memberData(tenantId).investorId;
+    }
+
+    function canManageFinance(tenantId) {
+      return isSuperAdmin() || (
+        isActiveMember(tenantId) &&
+        tenantRole(tenantId) in ['management', 'pengelola', 'admin', 'owner']
+      );
+    }
+
+    function isOpsOrManagement(tenantId) {
+      return canManageFinance(tenantId);
+    }
+
+    // =========================================================================
+    // ENTITY VALIDATION BLUEPRINTS (ANTI-UPDATE-GAP)
+    // =========================================================================
+    function isValidRegistration(data) {
+      return data.keys().hasAll([
+          'uid', 'email', 'farmName', 'ownerName', 'city',
+          'baglogCapacity', 'whatsapp', 'status', 'tenantId',
+          'rejectionReason', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'farmName', 'ownerName', 'city',
+          'baglogCapacity', 'whatsapp', 'status', 'tenantId',
+          'rejectionReason', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && isNonEmptyString(data.email, 3, 200)
+        && isNonEmptyString(data.farmName, 2, 120)
+        && isNonEmptyString(data.ownerName, 2, 120)
+        && isNonEmptyString(data.city, 2, 100)
+        && data.baglogCapacity is number && data.baglogCapacity >= 0 && data.baglogCapacity <= 10000000
+        && isNonEmptyString(data.whatsapp, 8, 25) && data.whatsapp.matches('^[0-9+\\-\\s]+$')
+        && data.status in ['pending', 'active', 'rejected']
+        && isBoundedString(data.tenantId, 128)
+        && isBoundedString(data.rejectionReason, 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserWorkspace(data) {
+      return data.keys().hasAll(['uid', 'email', 'tenantId', 'farmName', 'role', 'investorId', 'status', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'tenantId', 'farmName', 'role', 'investorId', 'status', 'updatedAt'])
+        && isValidId(data.uid)
+        && isNonEmptyString(data.email, 3, 200)
+        && isValidId(data.tenantId)
+        && isNonEmptyString(data.farmName, 2, 120)
+        && data.role in ['management', 'pengelola', 'investor']
+        && isBoundedString(data.investorId, 128)
+        && data.status in ['active', 'suspended']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTenant(data) {
+      return data.keys().hasAll([
+          'id', 'farmName', 'ownerUid', 'ownerName', 'city',
+          'baglogCapacity', 'whatsapp', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'farmName', 'ownerUid', 'ownerName', 'city',
+          'baglogCapacity', 'whatsapp', 'status',
+          'enabledModules', 'plan', 'validUntil', 'maxMembers', 'currentMemberCount',
+          'lastActiveAt', 'lastMasterSyncAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isNonEmptyString(data.farmName, 2, 120)
+        && isValidId(data.ownerUid)
+        && isNonEmptyString(data.ownerName, 2, 120)
+        && isNonEmptyString(data.city, 2, 100)
+        && data.baglogCapacity is number && data.baglogCapacity >= 0 && data.baglogCapacity <= 10000000
+        && isBoundedString(data.whatsapp, 25)
+        && data.status in ['active', 'suspended', 'expired']
+        && (!('enabledModules' in data) || data.enabledModules == null || (
+          data.enabledModules is list
+          && data.enabledModules.size() >= 1
+          && data.enabledModules.size() <= 14
+          && data.enabledModules.hasOnly([
+            'dashboard', 'farmo_ai', 'produksi', 'penjualan', 'akuntansi',
+            'statistik', 'bi_simulasi', 'investor', 'master_data', 'pengaturan',
+            'kwitansi', 'profit_sharing'
+          ])
+        ))
+        && (!('plan' in data) || data.plan == null || data.plan in ['FREE_MITRA', 'STARTER', 'PRO'])
+        && (!('validUntil' in data) || data.validUntil == null || data.validUntil == '' || isIsoDate(data.validUntil))
+        && (!('maxMembers' in data) || data.maxMembers == null || (data.maxMembers is number && data.maxMembers >= 1 && data.maxMembers <= 10000))
+        && (!('currentMemberCount' in data) || data.currentMemberCount == null || (data.currentMemberCount is number && data.currentMemberCount >= 0 && data.currentMemberCount <= 100000))
+        && (!('lastActiveAt' in data) || data.lastActiveAt == null || data.lastActiveAt is timestamp)
+        && (!('lastMasterSyncAt' in data) || data.lastMasterSyncAt == null || data.lastMasterSyncAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function hasMemberQuotaSlot(tenantId) {
+      let t = get(/databases/$(database)/documents/tenants/$(tenantId)).data;
+      return !('maxMembers' in t)
+        || t.maxMembers == null
+        || !('currentMemberCount' in t)
+        || t.currentMemberCount < t.maxMembers;
+    }
+
+    function isValidMember(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'investorId', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'investorId', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && isNonEmptyString(data.email, 3, 200)
+        && isNonEmptyString(data.displayName, 1, 120)
+        && data.role in ['management', 'pengelola', 'investor']
+        && isBoundedString(data.investorId, 128)
+        && data.status in ['active', 'inactive']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll([
+          'tempMin', 'tempMax', 'rhMin', 'rhMax', 'zakatRate',
+          'investorShareRate', 'managerShareRate', 'adminWa',
+          'invoicePrefix', 'farmAddress', 'bankAccount',
+          'openingCashBalance', 'openingCashLocked', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'tempMin', 'tempMax', 'rhMin', 'rhMax', 'zakatRate',
+          'investorShareRate', 'managerShareRate', 'adminWa',
+          'invoicePrefix', 'farmAddress', 'bankAccount',
+          'openingCashBalance', 'openingCashLocked',
+          'includeDepreciationInProfit', 'depreciationMethod', 'closedPeriods',
+          'optionalModules', 'waTemplates', 'driveFolderUrl', 'archivedCycleIds', 'updatedAt'
+        ])
+        && data.tempMin is number && data.tempMax is number && data.tempMin < data.tempMax
+        && data.rhMin is number && data.rhMax is number && data.rhMin < data.rhMax
+        && data.zakatRate is number && data.zakatRate >= 0 && data.zakatRate <= 100
+        && data.investorShareRate is number && data.investorShareRate >= 0 && data.investorShareRate <= 100
+        && data.managerShareRate is number && data.managerShareRate >= 0 && data.managerShareRate <= 100
+        && isBoundedString(data.adminWa, 25)
+        && isBoundedString(data.invoicePrefix, 20)
+        && isBoundedString(data.farmAddress, 250)
+        && isBoundedString(data.bankAccount, 150)
+        && data.openingCashBalance is number
+        && data.openingCashLocked is bool
+        && (!('includeDepreciationInProfit' in data) || data.includeDepreciationInProfit is bool)
+        && (!('depreciationMethod' in data) || data.depreciationMethod in ['Garis Lurus', 'Saldo Menurun'])
+        && (!('closedPeriods' in data) || (data.closedPeriods is list && data.closedPeriods.size() <= 120))
+        && (!('optionalModules' in data) || (data.optionalModules is map && data.optionalModules.size() <= 10))
+        && (!('waTemplates' in data) || (data.waTemplates is map && data.waTemplates.size() <= 6))
+        && (!('driveFolderUrl' in data) || isBoundedString(data.driveFolderUrl, 600))
+        && (!('archivedCycleIds' in data) || (data.archivedCycleIds is list && data.archivedCycleIds.size() <= 200))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInvoiceTemplate(data) {
+      return data.keys().hasAll([
+          'pdfPaperSize', 'pdfOrientation', 'pngWidth', 'pngScale',
+          'headerBgColor', 'accentColor', 'secondaryAccentColor', 'headerStyle',
+          'useDocumentTemplateKop', 'showLogo', 'showAddressInHeader',
+          'showDueDate', 'showDueDateWarningBadge', 'showSellerName',
+          'showPaymentStatusBadge', 'showPaymentInfo', 'showWatermark', 'showSignature',
+          'signatureLabelLeft', 'signatureLabelRight', 'invoiceTitle', 'billToLabel',
+          'paymentInfoText', 'footerNote', 'termsAndConditions', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'pdfPaperSize', 'pdfOrientation', 'pngWidth', 'pngScale',
+          'headerBgColor', 'accentColor', 'secondaryAccentColor', 'headerStyle',
+          'useDocumentTemplateKop', 'showLogo', 'showAddressInHeader',
+          'showDueDate', 'showDueDateWarningBadge', 'showSellerName',
+          'showPaymentStatusBadge', 'showPaymentInfo', 'showWatermark', 'showSignature',
+          'signatureLabelLeft', 'signatureLabelRight', 'invoiceTitle', 'billToLabel',
+          'paymentInfoText', 'footerNote', 'termsAndConditions', 'updatedBy', 'updatedAt'
+        ])
+        && data.pdfPaperSize in ['A4', 'A5', 'Letter']
+        && data.pdfOrientation in ['portrait', 'landscape']
+        && data.pngWidth in [1080, 1200, 1600]
+        && data.pngScale in [2, 3]
+        && isHexColor(data.headerBgColor)
+        && isHexColor(data.accentColor)
+        && isHexColor(data.secondaryAccentColor)
+        && data.headerStyle in ['dark-banner', 'light-classic', 'minimal']
+        && data.useDocumentTemplateKop is bool
+        && data.showLogo is bool
+        && data.showAddressInHeader is bool
+        && data.showDueDate is bool
+        && data.showDueDateWarningBadge is bool
+        && data.showSellerName is bool
+        && data.showPaymentStatusBadge is bool
+        && data.showPaymentInfo is bool
+        && data.showWatermark is bool
+        && data.showSignature is bool
+        && isNonEmptyString(data.signatureLabelLeft, 1, 60)
+        && isNonEmptyString(data.signatureLabelRight, 1, 60)
+        && isNonEmptyString(data.invoiceTitle, 1, 80)
+        && isNonEmptyString(data.billToLabel, 1, 60)
+        && isBoundedString(data.paymentInfoText, 300)
+        && isBoundedString(data.footerNote, 200)
+        && isBoundedString(data.termsAndConditions, 500)
+        && isValidId(data.updatedBy)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDocumentTemplate(data) {
+      return data.keys().hasAll([
+          'logoUrl', 'logoPosition', 'logoSizePx', 'showLogo',
+          'companyName', 'tagline', 'address', 'phone', 'email', 'websiteOrSocial',
+          'headerAlignment', 'companyNameColor', 'showDividerLine',
+          'dividerStyle', 'dividerColor', 'fontFamily',
+          'showPrintDate', 'showPrintedBy', 'footerText', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'logoUrl', 'logoPosition', 'logoSizePx', 'showLogo',
+          'companyName', 'tagline', 'address', 'phone', 'email', 'websiteOrSocial',
+          'headerAlignment', 'companyNameColor', 'showDividerLine',
+          'dividerStyle', 'dividerColor', 'fontFamily',
+          'showPrintDate', 'showPrintedBy', 'footerText', 'updatedBy', 'updatedAt'
+        ])
+        && isNonEmptyString(data.logoUrl, 1, 500)
+        && !data.logoUrl.matches('^data:.*')
+        && data.logoPosition in ['left', 'center', 'right']
+        && data.logoSizePx is number && data.logoSizePx >= 36 && data.logoSizePx <= 96
+        && data.showLogo is bool
+        && isNonEmptyString(data.companyName, 1, 120)
+        && isBoundedString(data.tagline, 160)
+        && isBoundedString(data.address, 240)
+        && isBoundedString(data.phone, 60)
+        && isBoundedString(data.email, 120)
+        && isBoundedString(data.websiteOrSocial, 160)
+        && data.headerAlignment in ['left', 'center']
+        && isHexColor(data.companyNameColor)
+        && data.showDividerLine is bool
+        && data.dividerStyle in ['solid', 'double', 'dashed']
+        && isHexColor(data.dividerColor)
+        && data.fontFamily == 'Plus Jakarta Sans'
+        && data.showPrintDate is bool
+        && data.showPrintedBy is bool
+        && isBoundedString(data.footerText, 240)
+        && isValidId(data.updatedBy)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQrisConfig(data) {
+      return data.keys().hasAll([
+          'rawQrisString', 'merchantName', 'merchantCity',
+          'whatsappNumber', 'bankLabel', 'isActive', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'rawQrisString', 'merchantName', 'merchantCity',
+          'whatsappNumber', 'bankLabel', 'isActive', 'updatedBy', 'updatedAt'
+        ])
+        && isBoundedString(data.rawQrisString, 1500)
+        && !data.rawQrisString.matches('^[dD][aA][tT][aA]:.*')
+        && (data.rawQrisString.size() == 0 || data.rawQrisString.matches('^000201.*5802ID.*'))
+        && isNonEmptyString(data.merchantName, 1, 120)
+        && isBoundedString(data.merchantCity, 80)
+        && isBoundedString(data.whatsappNumber, 25)
+        && data.whatsappNumber.matches('^[0-9]*$')
+        && isNonEmptyString(data.bankLabel, 1, 80)
+        && data.isActive is bool
+        && (!data.isActive || data.rawQrisString.size() >= 30)
+        && isValidId(data.updatedBy)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNumberFormat(data) {
+      return data.keys().hasAll([
+          'currencyDecimals', 'quantityDecimals', 'percentDecimals',
+          'roundingMode', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'currencyDecimals', 'quantityDecimals', 'percentDecimals',
+          'roundingMode', 'updatedBy', 'updatedAt'
+        ])
+        && data.currencyDecimals is int
+        && data.currencyDecimals >= 0
+        && data.currencyDecimals <= 3
+        && data.quantityDecimals is int
+        && data.quantityDecimals >= 0
+        && data.quantityDecimals <= 3
+        && data.percentDecimals is int
+        && data.percentDecimals >= 0
+        && data.percentDecimals <= 3
+        && data.roundingMode in ['round', 'floor', 'ceil']
+        && isValidId(data.updatedBy)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLandingPageConfig(data) {
+      return data.keys().hasAll([
+          'heroImageUrl', 'heroImageAlt', 'heroTitle',
+          'heroSubtitle', 'heroTagline', 'overlayOpacity',
+          'updatedAt', 'updatedBy'
+        ])
+        && data.keys().hasOnly([
+          'heroImageUrl', 'heroImageAlt', 'heroTitle',
+          'heroSubtitle', 'heroTagline', 'overlayOpacity',
+          'updatedAt', 'updatedBy'
+        ])
+        && isNonEmptyString(data.heroImageUrl, 1, 450000)
+        && isNonEmptyString(data.heroImageAlt, 1, 180)
+        && isNonEmptyString(data.heroTitle, 1, 80)
+        && isBoundedString(data.heroSubtitle, 160)
+        && isBoundedString(data.heroTagline, 160)
+        && data.overlayOpacity is number
+        && data.overlayOpacity >= 0
+        && data.overlayOpacity <= 0.9
+        && data.updatedAt is timestamp
+        && isValidId(data.updatedBy)
+        && data.updatedBy == request.auth.uid;
+    }
+
+    function isValidMasterItem(data) {
+      return data.keys().hasAll(['kind', 'code', 'name', 'active', 'meta', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['kind', 'code', 'codeNormalized', 'name', 'active', 'meta', 'createdAt', 'updatedAt'])
+        && data.kind in [
+          'txType', 'category', 'salesType', 'paymentMethod', 'paymentStatus',
+          'product', 'asset', 'owner', 'cycle', 'investor', 'worker',
+          'customer', 'vendor', 'coa', 'accountMapping'
+        ]
+        && isNonEmptyString(data.code, 1, 64)
+        && (!('codeNormalized' in data) || isNonEmptyString(data.codeNormalized, 1, 64))
+        && isNonEmptyString(data.name, 1, 160)
+        && data.active is bool
+        && data.meta is map && data.meta.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUnit(data) {
+      return data.keys().hasAll(['code', 'name', 'symbol', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'codeNormalized', 'name', 'symbol', 'category', 'isActive', 'createdAt', 'updatedAt'])
+        && isNonEmptyString(data.code, 1, 64)
+        && (!('codeNormalized' in data) || isNonEmptyString(data.codeNormalized, 1, 64))
+        && isNonEmptyString(data.name, 1, 120)
+        && isNonEmptyString(data.symbol, 1, 30)
+        && (!('category' in data) || data.category in ['', 'Berat', 'Kemasan', 'Jumlah', 'Waktu', 'Lainnya'])
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSeller(data) {
+      return data.keys().hasAll(['code', 'name', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'codeNormalized', 'name', 'phone', 'roleLabel', 'isActive', 'createdAt', 'updatedAt'])
+        && isNonEmptyString(data.code, 1, 64)
+        && (!('codeNormalized' in data) || isNonEmptyString(data.codeNormalized, 1, 64))
+        && isNonEmptyString(data.name, 1, 120)
+        && (!('phone' in data) || isBoundedString(data.phone, 30))
+        && (!('roleLabel' in data) || isBoundedString(data.roleLabel, 60))
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidConsolidatedInvoice(data) {
+      return data.keys().hasAll([
+          'invoiceNumber', 'customerName', 'transactionIds', 'items',
+          'totalAmount', 'paidAmount', 'remainingAmount', 'paymentStatus',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'invoiceNumber', 'sequenceNumber', 'periodKey',
+          'pelangganId', 'customerName', 'customerPhone',
+          'dateFrom', 'dateTo', 'issueDate', 'dueDate', 'issuedAt', 'issuedBy', 'paidAt',
+          'transactionIds', 'sourceTransactionIds', 'penjualIds', 'sellerNames', 'items',
+          'totalAmount', 'paidAmount', 'remainingAmount', 'settlementStatus',
+          'paymentStatus', 'status', 'paymentMethod', 'lastReceiptId', 'lastReceiptNumber',
+          'notes', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.invoiceNumber, 3, 64)
+        && (!('sequenceNumber' in data) || data.sequenceNumber == null || (data.sequenceNumber is number && data.sequenceNumber >= 1 && data.sequenceNumber <= 999999))
+        && (!('periodKey' in data) || data.periodKey == null || data.periodKey == '' || (data.periodKey is string && data.periodKey.matches('^[0-9]{4}-[0-9]{2}$')))
+        && (!('pelangganId' in data) || data.pelangganId == null || isBoundedString(data.pelangganId, 128))
+        && isNonEmptyString(data.customerName, 1, 160)
+        && (!('customerPhone' in data) || data.customerPhone == null || isBoundedString(data.customerPhone, 30))
+        && (!('dateFrom' in data) || data.dateFrom == null || data.dateFrom == '' || isIsoDate(data.dateFrom))
+        && (!('dateTo' in data) || data.dateTo == null || data.dateTo == '' || isIsoDate(data.dateTo))
+        && (!('issueDate' in data) || data.issueDate == null || data.issueDate == '' || isIsoDate(data.issueDate))
+        && (!('dueDate' in data) || data.dueDate == null || data.dueDate == '' || isIsoDate(data.dueDate))
+        && (!('issuedAt' in data) || data.issuedAt == null || isBoundedString(data.issuedAt, 64))
+        && (!('issuedBy' in data) || data.issuedBy == null || isBoundedString(data.issuedBy, 128))
+        && (!('paidAt' in data) || data.paidAt == null || isBoundedString(data.paidAt, 64))
+        && data.transactionIds is list && data.transactionIds.size() >= 1 && data.transactionIds.size() <= 100
+        && (!('sourceTransactionIds' in data) || data.sourceTransactionIds == null || (data.sourceTransactionIds is list && data.sourceTransactionIds.size() >= 1 && data.sourceTransactionIds.size() <= 100))
+        && (!('penjualIds' in data) || data.penjualIds == null || (data.penjualIds is list && data.penjualIds.size() <= 50))
+        && (!('sellerNames' in data) || data.sellerNames == null || (data.sellerNames is list && data.sellerNames.size() <= 50))
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 100
+        && data.totalAmount is number && data.totalAmount >= 0
+        && data.paidAmount is number && data.paidAmount >= 0
+        && data.remainingAmount is number && data.remainingAmount >= 0
+        && (!('settlementStatus' in data) || data.settlementStatus == null || data.settlementStatus in ['PIUTANG', 'UTANG', 'LUNAS'])
+        && isNonEmptyString(data.paymentStatus, 1, 60)
+        && (!('status' in data) || data.status == null || isBoundedString(data.status, 40))
+        && (!('paymentMethod' in data) || data.paymentMethod == null || isBoundedString(data.paymentMethod, 60))
+        && (!('lastReceiptId' in data) || data.lastReceiptId == null || isBoundedString(data.lastReceiptId, 128))
+        && (!('lastReceiptNumber' in data) || data.lastReceiptNumber == null || isBoundedString(data.lastReceiptNumber, 64))
+        && (!('notes' in data) || data.notes == null || isBoundedString(data.notes, 400))
+        && isValidId(data.createdBy)
+        && (!('updatedBy' in data) || data.updatedBy == null || isBoundedString(data.updatedBy, 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReceipt(data) {
+      return data.keys().hasAll([
+          'receiptNumber', 'sequenceNumber', 'periodKey', 'invoiceId', 'invoiceNumber',
+          'pelangganId', 'customerName', 'penjualId', 'sellerName', 'paymentDate',
+          'amountPaid', 'amountInWords', 'paymentMethodId', 'paymentMethodName',
+          'paymentType', 'description', 'attachmentUrl', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'receiptNumber', 'sequenceNumber', 'periodKey', 'invoiceId', 'invoiceNumber',
+          'pelangganId', 'customerName', 'penjualId', 'sellerName', 'paymentDate',
+          'amountPaid', 'amountInWords', 'paymentMethodId', 'paymentMethodName',
+          'paymentType', 'status', 'description', 'attachmentUrl', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.receiptNumber, 3, 64)
+        && data.sequenceNumber is number && data.sequenceNumber >= 1 && data.sequenceNumber <= 999999
+        && data.periodKey is string && data.periodKey.matches('^[0-9]{4}-[0-9]{2}$')
+        && isBoundedString(data.invoiceId, 128)
+        && isBoundedString(data.invoiceNumber, 64)
+        && isBoundedString(data.pelangganId, 128)
+        && isNonEmptyString(data.customerName, 1, 160)
+        && isBoundedString(data.penjualId, 128)
+        && isBoundedString(data.sellerName, 120)
+        && isIsoDate(data.paymentDate)
+        && data.amountPaid is number && data.amountPaid >= 0
+        && isNonEmptyString(data.amountInWords, 1, 320)
+        && isBoundedString(data.paymentMethodId, 128)
+        && isNonEmptyString(data.paymentMethodName, 1, 80)
+        && data.paymentType in ['DP', 'SEBAGIAN', 'PELUNASAN']
+        && (!('status' in data) || data.status == null || isBoundedString(data.status, 40))
+        && isBoundedString(data.description, 400)
+        && isBoundedString(data.attachmentUrl, 500)
+        && (data.attachmentUrl == '' || !data.attachmentUrl.matches('^[dD][aA][tT][aA]:.*'))
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProfitSharingSnapshot(data) {
+      return data.keys().hasAll([
+          'periodLabel', 'cycleId', 'dateFrom', 'dateTo',
+          'investorId', 'investorCode', 'investorName', 'investorPhone',
+          'ownershipPct', 'baglogCount', 'status', 'config',
+          'totalRevenue', 'opexAmount', 'baglogReserveAmount', 'capexDepreciationAmount',
+          'zakatBeforeAmount', 'netDistributable', 'investorGrossShare',
+          'zakatAfterAmount', 'principalReturnAmount', 'netPayableToInvestor',
+          'managerShareAmount', 'pmdTransactionId', 'pmdTxNumber', 'paidAt',
+          'notes', 'signatureSvgPath', 'signerName', 'signedAt',
+          'investorConfirmedAt', 'investorSignatureSvgPath',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'periodLabel', 'cycleId', 'dateFrom', 'dateTo',
+          'investorId', 'investorCode', 'investorName', 'investorPhone',
+          'ownershipPct', 'baglogCount', 'status', 'config',
+          'totalRevenue', 'opexAmount', 'baglogReserveAmount', 'capexDepreciationAmount',
+          'zakatBeforeAmount', 'netDistributable', 'investorGrossShare',
+          'zakatAfterAmount', 'principalReturnAmount', 'netPayableToInvestor',
+          'managerShareAmount', 'pmdTransactionId', 'pmdTxNumber', 'paidAt',
+          'notes', 'signatureSvgPath', 'signerName', 'signedAt',
+          'investorConfirmedAt', 'investorSignatureSvgPath',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.periodLabel, 1, 120)
+        && isNonEmptyString(data.cycleId, 1, 64)
+        && isIsoDate(data.dateFrom)
+        && isIsoDate(data.dateTo)
+        && isNonEmptyString(data.investorId, 1, 128)
+        && isBoundedString(data.investorCode, 64)
+        && isNonEmptyString(data.investorName, 1, 160)
+        && isBoundedString(data.investorPhone, 30)
+        && data.ownershipPct is number && data.ownershipPct >= 0 && data.ownershipPct <= 100
+        && data.baglogCount is number && data.baglogCount >= 0
+        && data.status in ['DRAFT', 'SIAP_DIBAGI', 'SUDAH_DIBAYAR']
+        && data.config is map && data.config.size() >= 10 && data.config.size() <= 16
+        && data.totalRevenue is number && data.totalRevenue >= 0
+        && data.opexAmount is number && data.opexAmount >= 0
+        && data.baglogReserveAmount is number && data.baglogReserveAmount >= 0
+        && data.capexDepreciationAmount is number && data.capexDepreciationAmount >= 0
+        && data.zakatBeforeAmount is number && data.zakatBeforeAmount >= 0
+        && data.netDistributable is number && data.netDistributable >= 0
+        && data.investorGrossShare is number && data.investorGrossShare >= 0
+        && data.zakatAfterAmount is number && data.zakatAfterAmount >= 0
+        && data.principalReturnAmount is number && data.principalReturnAmount >= 0
+        && data.netPayableToInvestor is number && data.netPayableToInvestor >= 0
+        && data.managerShareAmount is number && data.managerShareAmount >= 0
+        && isBoundedString(data.pmdTransactionId, 128)
+        && isBoundedString(data.pmdTxNumber, 64)
+        && isBoundedString(data.paidAt, 64)
+        && isBoundedString(data.notes, 500)
+        && isBoundedString(data.signatureSvgPath, 8000)
+        && !data.signatureSvgPath.matches('^[dD][aA][tT][aA]:.*')
+        && isBoundedString(data.signerName, 120)
+        && isBoundedString(data.signedAt, 64)
+        && isBoundedString(data.investorConfirmedAt, 64)
+        && isBoundedString(data.investorSignatureSvgPath, 8000)
+        && !data.investorSignatureSvgPath.matches('^[dD][aA][tT][aA]:.*')
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll([
+          'txNumber', 'date', 'txCode', 'category',
+          'total', 'paidAmount', 'paymentStatus', 'paymentMethod',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'txNumber', 'date', 'txCode', 'category', 'categoryId',
+          'salesChannel', 'salesTypeId', 'ownerName', 'ownerId',
+          'penjualId', 'sellerId', 'sellerName',
+          'investorId', 'workerId', 'counterparty', 'customerId', 'vendorId',
+          'description', 'productName', 'productId', 'assetId',
+          'quantity', 'unit', 'satuanId', 'unitPrice', 'total', 'paidAmount', 'remainingAmount',
+          'paymentStatus', 'paymentStatusId', 'status', 'paymentMethod', 'paymentMethodId',
+          'cycleId', 'notes', 'invoiceNumber', 'invoiceId', 'invoiceStatus',
+          'lastReceiptId', 'lastReceiptNumber', 'paidAt',
+          'attachmentUrl', 'isActive', 'postingStatus', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.txNumber, 3, 64)
+        && isIsoDate(data.date)
+        && data.txCode in ['UTG', 'KSB', 'MDL', 'PTG', 'CPX', 'OPX', 'PMD', 'PJL', 'REK']
+        && isNonEmptyString(data.category, 1, 100)
+        && (!('categoryId' in data) || data.categoryId == null || isBoundedString(data.categoryId, 128))
+        && (!('salesChannel' in data) || data.salesChannel == null || isBoundedString(data.salesChannel, 60))
+        && (!('salesTypeId' in data) || data.salesTypeId == null || isBoundedString(data.salesTypeId, 128))
+        && (!('ownerName' in data) || data.ownerName == null || isBoundedString(data.ownerName, 120))
+        && (!('ownerId' in data) || data.ownerId == null || isBoundedString(data.ownerId, 128))
+        && (!('penjualId' in data) || data.penjualId == null || isBoundedString(data.penjualId, 128))
+        && (!('sellerId' in data) || data.sellerId == null || isBoundedString(data.sellerId, 128))
+        && (!('sellerName' in data) || data.sellerName == null || isBoundedString(data.sellerName, 120))
+        && (!('investorId' in data) || data.investorId == null || isBoundedString(data.investorId, 128))
+        && (!('workerId' in data) || data.workerId == null || isBoundedString(data.workerId, 128))
+        && (!('counterparty' in data) || data.counterparty == null || isBoundedString(data.counterparty, 120))
+        && (!('customerId' in data) || data.customerId == null || isBoundedString(data.customerId, 128))
+        && (!('vendorId' in data) || data.vendorId == null || isBoundedString(data.vendorId, 128))
+        && (!('description' in data) || data.description == null || isBoundedString(data.description, 240))
+        && (!('productName' in data) || data.productName == null || isBoundedString(data.productName, 120))
+        && (!('productId' in data) || data.productId == null || isBoundedString(data.productId, 128))
+        && (!('assetId' in data) || data.assetId == null || isBoundedString(data.assetId, 128))
+        && (!('quantity' in data) || data.quantity == null || (data.quantity is number && data.quantity >= 0))
+        && (!('unit' in data) || data.unit == null || isBoundedString(data.unit, 30))
+        && (!('satuanId' in data) || data.satuanId == null || isBoundedString(data.satuanId, 128))
+        && (!('unitPrice' in data) || data.unitPrice == null || data.unitPrice is number)
+        && data.total is number && (data.txCode == 'REK' || data.total >= 0)
+        && data.paidAmount is number && (data.txCode == 'REK' || data.paidAmount >= 0)
+        && (!('remainingAmount' in data) || data.remainingAmount == null || (data.remainingAmount is number && data.remainingAmount >= 0))
+        && isNonEmptyString(data.paymentStatus, 1, 60)
+        && (!('paymentStatusId' in data) || data.paymentStatusId == null || isBoundedString(data.paymentStatusId, 128))
+        && (!('status' in data) || data.status == null || isBoundedString(data.status, 40))
+        && isNonEmptyString(data.paymentMethod, 1, 60)
+        && (!('paymentMethodId' in data) || data.paymentMethodId == null || isBoundedString(data.paymentMethodId, 128))
+        && (!('cycleId' in data) || data.cycleId == null || isBoundedString(data.cycleId, 64))
+        && (!('notes' in data) || data.notes == null || isBoundedString(data.notes, 400))
+        && (!('invoiceNumber' in data) || data.invoiceNumber == null || isBoundedString(data.invoiceNumber, 64))
+        && (!('invoiceId' in data) || data.invoiceId == null || isBoundedString(data.invoiceId, 128))
+        && (!('invoiceStatus' in data) || data.invoiceStatus == null || data.invoiceStatus in ['', 'PIUTANG', 'UTANG', 'LUNAS'])
+        && (!('lastReceiptId' in data) || data.lastReceiptId == null || isBoundedString(data.lastReceiptId, 128))
+        && (!('lastReceiptNumber' in data) || data.lastReceiptNumber == null || isBoundedString(data.lastReceiptNumber, 64))
+        && (!('paidAt' in data) || data.paidAt == null || isBoundedString(data.paidAt, 64))
+        && (!('attachmentUrl' in data) || data.attachmentUrl == null || isBoundedString(data.attachmentUrl, 600))
+        && (!('isActive' in data) || data.isActive == null || data.isActive is bool)
+        && (!('postingStatus' in data) || data.postingStatus == null || data.postingStatus in ['posted', 'draft'])
+        && isValidId(data.createdBy)
+        && (!('updatedBy' in data) || data.updatedBy == null || isBoundedString(data.updatedBy, 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProductionLog(data) {
+      return data.keys().hasAll(['date', 'cycleId', 'harvestKg', 'notes', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'date', 'cycleId', 'harvestKg', 'gradeAKg', 'gradeBKg', 'gradeBsKg', 'shrinkageKg',
+          'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isIsoDate(data.date)
+        && isNonEmptyString(data.cycleId, 1, 64)
+        && data.harvestKg is number && data.harvestKg >= 0 && data.harvestKg <= 1000000
+        && (!('gradeAKg' in data) || (data.gradeAKg is number && data.gradeAKg >= 0))
+        && (!('gradeBKg' in data) || (data.gradeBKg is number && data.gradeBKg >= 0))
+        && (!('gradeBsKg' in data) || (data.gradeBsKg is number && data.gradeBsKg >= 0))
+        && (!('shrinkageKg' in data) || (data.shrinkageKg is number && data.shrinkageKg >= 0))
+        && isBoundedString(data.notes, 300)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll(['title', 'body', 'priority', 'authorName', 'createdAt'])
+        && data.keys().hasOnly(['title', 'body', 'priority', 'authorName', 'createdAt'])
+        && isNonEmptyString(data.title, 2, 160)
+        && isNonEmptyString(data.body, 2, 1500)
+        && data.priority in ['info', 'penting']
+        && isNonEmptyString(data.authorName, 1, 120)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSystemAnnouncement(data) {
+      return data.keys().hasAll(['title', 'message', 'type', 'isActive', 'createdAt', 'createdBy'])
+        && data.keys().hasOnly(['title', 'message', 'type', 'isActive', 'createdAt', 'createdBy'])
+        && isNonEmptyString(data.title, 2, 160)
+        && isNonEmptyString(data.message, 2, 1000)
+        && data.type in ['info', 'warning', 'tips']
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && isNonEmptyString(data.createdBy, 1, 120);
+    }
+
+    function isValidSystemGlobalConfig(data) {
+      return data.keys().hasAll(['maintenanceMode', 'maintenanceMessage', 'updatedAt'])
+        && data.keys().hasOnly(['maintenanceMode', 'maintenanceMessage', 'estimatedEnd', 'updatedAt'])
+        && data.maintenanceMode is bool
+        && isBoundedString(data.maintenanceMessage, 600)
+        && (!('estimatedEnd' in data) || isBoundedString(data.estimatedEnd, 100))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLandingSection(sec) {
+      return sec is map
+        && sec.keys().hasAll(['tabLabel', 'title', 'subtitle', 'highlights'])
+        && sec.keys().hasOnly(['tabLabel', 'badge', 'title', 'subtitle', 'highlights'])
+        && isNonEmptyString(sec.tabLabel, 1, 40)
+        && (!('badge' in sec) || isBoundedString(sec.badge, 60))
+        && isNonEmptyString(sec.title, 1, 140)
+        && isBoundedString(sec.subtitle, 300)
+        && sec.highlights is list
+        && sec.highlights.size() >= 1
+        && sec.highlights.size() <= 12;
+    }
+
+    function isValidLandingPaketSaas(sec) {
+      return sec is map
+        && sec.keys().hasAll(['tabLabel', 'title', 'subtitle', 'plans'])
+        && sec.keys().hasOnly(['tabLabel', 'badge', 'title', 'subtitle', 'plans'])
+        && isNonEmptyString(sec.tabLabel, 1, 40)
+        && (!('badge' in sec) || isBoundedString(sec.badge, 60))
+        && isNonEmptyString(sec.title, 1, 140)
+        && isBoundedString(sec.subtitle, 300)
+        && sec.plans is list
+        && sec.plans.size() >= 1
+        && sec.plans.size() <= 8;
+    }
+
+    function isValidLandingContent(data) {
+      return data.keys().hasAll(['ekosistem', 'operasional', 'akuntansi', 'paketSaas', 'updatedAt', 'updatedBy'])
+        && data.keys().hasOnly(['ekosistem', 'operasional', 'akuntansi', 'paketSaas', 'updatedAt', 'updatedBy'])
+        && isValidLandingSection(data.ekosistem)
+        && isValidLandingSection(data.operasional)
+        && isValidLandingSection(data.akuntansi)
+        && isValidLandingPaketSaas(data.paketSaas)
+        && data.updatedAt is timestamp
+        && isNonEmptyString(data.updatedBy, 1, 128);
+    }
+
+    function isValidOperationalDoc(data) {
+      return data.keys().size() >= 3
+        && data.keys().size() <= 24
+        && ('updatedAt' in data ? data.updatedAt is timestamp : true)
+        && ('createdAt' in data ? data.createdAt is timestamp : true);
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['timestamp', 'actorUid', 'actorName', 'actorRole', 'action', 'entityType', 'entityLabel', 'summary'])
+        && data.keys().hasOnly(['timestamp', 'actorUid', 'actorName', 'actorRole', 'action', 'entityType', 'entityLabel', 'summary', 'status', 'beforeSnapshot', 'afterSnapshot'])
+        && data.timestamp is timestamp
+        && isValidId(data.actorUid)
+        && data.actorUid == request.auth.uid
+        && isNonEmptyString(data.actorName, 1, 120)
+        && data.actorRole in ['management', 'pengelola', 'investor']
+        && data.action in ['CREATE', 'UPDATE', 'DELETE', 'SETTINGS', 'ARCHIVE']
+        && isNonEmptyString(data.entityType, 1, 64)
+        && isNonEmptyString(data.entityLabel, 1, 160)
+        && isBoundedString(data.summary, 400)
+        && (!('status' in data) || data.status == null || isBoundedString(data.status, 40));
+    }
+
+    function isValidClimateLog(data) {
+      return data.keys().hasAll([
+          'date', 'cycleId', 'temp07', 'rh07', 'temp12', 'rh12',
+          'temp15', 'rh15', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'date', 'cycleId', 'temp07', 'rh07', 'temp12', 'rh12',
+          'temp15', 'rh15', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isIsoDate(data.date)
+        && isNonEmptyString(data.cycleId, 1, 64)
+        && data.temp07 is number && data.temp07 >= 0 && data.temp07 <= 60
+        && data.rh07 is number && data.rh07 >= 0 && data.rh07 <= 100
+        && data.temp12 is number && data.temp12 >= 0 && data.temp12 <= 60
+        && data.rh12 is number && data.rh12 >= 0 && data.rh12 <= 100
+        && data.temp15 is number && data.temp15 >= 0 && data.temp15 <= 60
+        && data.rh15 is number && data.rh15 >= 0 && data.rh15 <= 100
+        && isBoundedString(data.notes, 300)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAttendanceLog(data) {
+      return data.keys().hasAll([
+          'date', 'cycleId', 'workerId', 'workerName', 'wageScheme',
+          'rateSnapshot', 'workDays', 'harvestKg', 'totalWage', 'notes',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'date', 'cycleId', 'workerId', 'workerName', 'wageScheme',
+          'rateSnapshot', 'workDays', 'harvestKg', 'totalWage', 'paid', 'notes',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isIsoDate(data.date)
+        && isNonEmptyString(data.cycleId, 1, 64)
+        && isValidId(data.workerId)
+        && isNonEmptyString(data.workerName, 1, 120)
+        && data.wageScheme in ['Harian', 'Per KG']
+        && data.rateSnapshot is number && data.rateSnapshot >= 0
+        && data.workDays is number && data.workDays >= 0 && data.workDays <= 31
+        && data.harvestKg is number && data.harvestKg >= 0 && data.harvestKg <= 100000
+        && data.totalWage is number && data.totalWage >= 0
+        && (!('paid' in data) || data.paid is bool)
+        && isBoundedString(data.notes, 300)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCycleSummary(data) {
+      return data.keys().hasAll([
+          'cycleId', 'cycleName', 'archivedAt', 'archivedBy', 'purgedRawLogs',
+          'dateFrom', 'dateTo', 'totalHarvestKg', 'totalRevenue', 'totalOpex',
+          'totalCapex', 'netProfit', 'avgTemp', 'avgRh', 'txCount',
+          'productionLogCount', 'climateLogCount', 'attendanceLogCount',
+          'batchCount', 'totalWage', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'cycleId', 'cycleName', 'archivedAt', 'archivedBy', 'purgedRawLogs',
+          'dateFrom', 'dateTo', 'totalHarvestKg', 'totalRevenue', 'totalOpex',
+          'totalCapex', 'netProfit', 'avgTemp', 'avgRh', 'txCount',
+          'productionLogCount', 'climateLogCount', 'attendanceLogCount',
+          'batchCount', 'totalWage', 'notes', 'updatedAt'
+        ])
+        && isNonEmptyString(data.cycleId, 1, 64)
+        && isNonEmptyString(data.cycleName, 1, 160)
+        && data.archivedAt is timestamp
+        && isNonEmptyString(data.archivedBy, 1, 128)
+        && data.purgedRawLogs is bool
+        && isIsoDate(data.dateFrom)
+        && isIsoDate(data.dateTo)
+        && data.totalHarvestKg is number && data.totalHarvestKg >= 0
+        && data.totalRevenue is number
+        && data.totalOpex is number
+        && data.totalCapex is number
+        && data.netProfit is number
+        && data.avgTemp is number
+        && data.avgRh is number
+        && data.txCount is number && data.txCount >= 0
+        && data.productionLogCount is number && data.productionLogCount >= 0
+        && data.climateLogCount is number && data.climateLogCount >= 0
+        && data.attendanceLogCount is number && data.attendanceLogCount >= 0
+        && data.batchCount is number && data.batchCount >= 0
+        && data.totalWage is number && data.totalWage >= 0
+        && (!('notes' in data) || isBoundedString(data.notes, 500))
+        && data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // 0. PLATFORM CONFIG (PUBLIC LANDING PAGE HERO — SUPER ADMIN WRITE ONLY)
+    // =========================================================================
+    match /platform_config/landing_page {
+      allow get: if true;
+      allow create: if isSuperAdmin()
+        && isValidLandingPageConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin()
+        && isValidLandingPageConfig(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'heroImageUrl', 'heroImageAlt', 'heroTitle',
+          'heroSubtitle', 'heroTagline', 'overlayOpacity',
+          'updatedAt', 'updatedBy'
+        ]);
+      allow delete: if isSuperAdmin();
+    }
+
+    // =========================================================================
+    // 0A-2. PLATFORM BILLING QRIS (SUBSCRIPTION CHECKOUT — SUPER ADMIN WRITE ONLY)
+    // =========================================================================
+    match /platform_config/billing_qris {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create, update: if isSuperAdmin()
+        && isValidQrisConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 0B. PLATFORM ANNOUNCEMENTS (ONE-WAY SUPER ADMIN → ALL PARTNERS)
+    // =========================================================================
+    match /platform_announcements/{annId} {
+      allow get: if isSignedIn() && isValidId(annId);
+      allow list: if isSignedIn();
+      allow create: if isSuperAdmin()
+        && isValidId(annId)
+        && isValidAnnouncement(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isSuperAdmin()
+        && isValidId(annId)
+        && isValidAnnouncement(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'priority', 'authorName']);
+      allow delete: if isSuperAdmin() && isValidId(annId);
+    }
+
+    // =========================================================================
+    // 0C. GLOBAL SYSTEM ANNOUNCEMENTS (FOUNDER BROADCAST → PARTNER DASHBOARD)
+    // =========================================================================
+    match /systemAnnouncements/{annId} {
+      allow get: if isSignedIn() && isValidId(annId);
+      allow list: if isSuperAdmin() || (isSignedIn() && resource.data.isActive == true);
+      allow create: if isSuperAdmin()
+        && isValidId(annId)
+        && isValidSystemAnnouncement(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isSuperAdmin()
+        && isValidId(annId)
+        && isValidSystemAnnouncement(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'message', 'type', 'isActive', 'createdBy']);
+      allow delete: if isSuperAdmin() && isValidId(annId);
+    }
+
+    // =========================================================================
+    // 0D. GLOBAL SYSTEM CONFIG (EMERGENCY MAINTENANCE MODE — SUPER ADMIN ONLY)
+    // =========================================================================
+    match /systemConfig/global {
+      allow get: if isSignedIn();
+      allow create: if isSuperAdmin()
+        && isValidSystemGlobalConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin()
+        && isValidSystemGlobalConfig(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'maintenanceMode', 'maintenanceMessage', 'estimatedEnd', 'updatedAt'
+        ]);
+      allow delete: if isSuperAdmin();
+    }
+
+    // =========================================================================
+    // 0E. PUBLIC LANDING PAGE CMS (4 NAV TABS — PUBLIC READ, SUPER ADMIN WRITE)
+    // =========================================================================
+    match /systemConfig/landingContent {
+      allow get: if true;
+      allow create: if isSuperAdmin()
+        && isValidLandingContent(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin()
+        && isValidLandingContent(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'ekosistem', 'operasional', 'akuntansi', 'paketSaas', 'updatedAt', 'updatedBy'
+        ]);
+      allow delete: if isSuperAdmin();
+    }
+
+    // =========================================================================
+    // 1. REGISTRATIONS (PETANI MITRA) — PII ISOLATED
+    // =========================================================================
+    match /registrations/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create: if isSignedIn()
+        && isValidId(uid)
+        && uid == request.auth.uid
+        && isValidRegistration(incoming())
+        && incoming().uid == request.auth.uid
+        && request.auth.token.email != null
+        && incoming().email.lower() == request.auth.token.email.lower()
+        && incoming().status == 'pending'
+        && incoming().tenantId == ''
+        && incoming().rejectionReason == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(uid)
+        && isValidRegistration(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Super Admin Action: Approve / Reject / Reset
+          (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'tenantId', 'rejectionReason', 'updatedAt'])) ||
+          // Applicant Action: Edit pending details before review
+          (request.auth.uid == uid && existing().status == 'pending' && incoming().status == 'pending'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['farmName', 'ownerName', 'city', 'baglogCapacity', 'whatsapp', 'updatedAt']))
+        );
+      allow delete: if isSuperAdmin() && isValidId(uid);
+    }
+
+    // =========================================================================
+    // 2. USER WORKSPACE INDEX — PII ISOLATED
+    // =========================================================================
+    match /userWorkspaces/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create: if isSignedIn()
+        && isValidId(uid)
+        && isValidUserWorkspace(incoming())
+        && incoming().uid == uid
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || isManagement(incoming().tenantId));
+      allow update: if isSignedIn()
+        && isValidId(uid)
+        && isValidUserWorkspace(incoming())
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && (
+          (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['tenantId', 'farmName', 'role', 'investorId', 'status', 'updatedAt'])) ||
+          (isManagement(existing().tenantId) && incoming().tenantId == existing().tenantId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'investorId', 'status', 'updatedAt']))
+        );
+      allow delete: if isSignedIn() && isValidId(uid) && (isSuperAdmin() || isManagement(existing().tenantId));
+    }
+
+    // =========================================================================
+    // 2B. COLLECTION GROUP FALLBACK FOR ACTIVE MEMBERSHIPS (OWN UID ONLY)
+    // =========================================================================
+    match /{path=**}/members/{memberUid} {
+      allow list: if isSignedIn() && (isSuperAdmin() || resource.data.uid == request.auth.uid);
+    }
+
+    // =========================================================================
+    // 3. MULTI-TENANT WORKSPACES & SUBCOLLECTIONS
+    // =========================================================================
+    match /tenants/{tenantId} {
+      allow get: if isValidId(tenantId) && (isSuperAdmin() || isTenantMember(tenantId));
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin()
+        && isValidId(tenantId)
+        && isValidTenant(incoming())
+        && incoming().id == tenantId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin() || (
+        isValidId(tenantId)
+        && isValidTenant(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          (isManagement(tenantId)
+            && incoming().updatedAt == request.time
+            && incoming().status == existing().status
+            && !incoming().diff(existing()).affectedKeys().hasAny([
+              'maxMembers', 'plan', 'status', 'enabledModules', 'validUntil'
+            ])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'farmName', 'ownerName', 'city', 'baglogCapacity', 'whatsapp',
+              'currentMemberCount', 'lastMasterSyncAt', 'updatedAt'
+            ])) ||
+          (isOpsOrManagement(tenantId)
+            && incoming().updatedAt == request.time
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'lastMasterSyncAt', 'updatedAt'
+            ])) ||
+          (isTenantMember(tenantId)
+            && incoming().updatedAt == existing().updatedAt
+            && incoming().lastActiveAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['lastActiveAt']))
+        )
+      );
+      allow delete: if isFounder() && isValidId(tenantId);
+
+      // --- 3A. Tenant Members (RBAC — Founder Unlimited, Partner Enforced by maxMembers Quota) ---
+      match /members/{memberUid} {
+        allow get: if isSignedIn() && isValidId(tenantId) && isValidId(memberUid)
+          && (isFounder() || request.auth.uid == memberUid || isManagement(tenantId));
+        allow list: if isValidId(tenantId) && (isFounder() || isManagement(tenantId));
+        allow create: if isFounder() || (
+          isValidId(tenantId) && isValidId(memberUid)
+          && isValidMember(incoming())
+          && incoming().uid == memberUid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            isTenantInitialProvision(tenantId) ||
+            (isManagement(tenantId) && (incoming().status != 'active' || hasMemberQuotaSlot(tenantId)))
+          )
+        );
+        allow update: if isFounder() || (
+          isValidId(tenantId) && isValidId(memberUid)
+          && isValidMember(incoming())
+          && incoming().uid == existing().uid
+          && incoming().email == existing().email
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'investorId', 'status', 'updatedAt'])
+          && (
+            isManagement(tenantId) && (
+              existing().status == 'active' ||
+              incoming().status != 'active' ||
+              hasMemberQuotaSlot(tenantId)
+            )
+          )
+        );
+        allow delete: if isFounder() || (isValidId(tenantId) && isValidId(memberUid) && isManagement(tenantId));
+      }
+
+      // --- 3B-1. Tenant Invoice Template Settings (v2.8 — Management/Owner & Founder) ---
+      match /settings/invoiceTemplate {
+        allow get: if isSuperAdmin() || (isValidId(tenantId) && isTenantMember(tenantId));
+        allow list: if false;
+        allow create, update: if isSuperAdmin() || (
+          isValidId(tenantId)
+          && isValidInvoiceTemplate(incoming())
+          && incoming().updatedAt == request.time
+          && isManagement(tenantId)
+        );
+        allow delete: if isSuperAdmin();
+      }
+
+      // --- 3B-2. Tenant Document Template Settings (v2.8 — Anti-Base64 Spark Guard) ---
+      match /settings/documentTemplate {
+        allow get: if isSuperAdmin() || (isValidId(tenantId) && isTenantMember(tenantId));
+        allow list: if false;
+        allow create, update: if isSuperAdmin() || (
+          isValidId(tenantId)
+          && isValidDocumentTemplate(incoming())
+          && incoming().updatedAt == request.time
+          && isManagement(tenantId)
+        );
+        allow delete: if isSuperAdmin();
+      }
+
+      // --- 3B-3. Tenant Payment QRIS Settings (v2.9 — Raw EMVCo Text Only, Management Write) ---
+      match /settings/payment_qris {
+        allow get: if isSuperAdmin() || (isValidId(tenantId) && isTenantMember(tenantId));
+        allow list: if false;
+        allow create, update: if isSuperAdmin() || (
+          isValidId(tenantId)
+          && isValidQrisConfig(incoming())
+          && incoming().updatedAt == request.time
+          && isManagement(tenantId)
+        );
+        allow delete: if isSuperAdmin();
+      }
+
+      // --- 3B-4. Tenant Number Format & Decimal Precision Settings (v3.2 — Management Write, Member Read) ---
+      match /settings/numberFormat {
+        allow get: if isSuperAdmin() || (isValidId(tenantId) && isTenantMember(tenantId));
+        allow list: if false;
+        allow create, update: if isSuperAdmin() || (
+          isValidId(tenantId)
+          && isValidNumberFormat(incoming())
+          && incoming().updatedAt == request.time
+          && isManagement(tenantId)
+        );
+        allow delete: if isSuperAdmin();
+      }
+
+      // --- 3B. Tenant System Settings (Super Admin Read-Only on Partner Tenants) ---
+      match /settings/{settingId} {
+        allow get: if isValidId(tenantId) && isValidId(settingId) && (isSuperAdmin() || isTenantMember(tenantId));
+        allow list: if isValidId(tenantId) && (isSuperAdmin() || isTenantMember(tenantId));
+        allow create: if isValidId(tenantId) && isValidId(settingId)
+          && settingId != 'invoiceTemplate'
+          && settingId != 'documentTemplate'
+          && settingId != 'payment_qris'
+          && settingId != 'numberFormat'
+          && isValidSettings(incoming())
+          && incoming().updatedAt == request.time
+          && (isTenantInitialProvision(tenantId) || isManagement(tenantId));
+        allow update: if isSuperAdmin() || (
+          isValidId(tenantId) && isValidId(settingId)
+          && settingId != 'invoiceTemplate'
+          && settingId != 'documentTemplate'
+          && settingId != 'payment_qris'
+          && settingId != 'numberFormat'
+          && isValidSettings(incoming())
+          && incoming().updatedAt == request.time
+          && isManagement(tenantId)
+          && (
+            (!existing().openingCashLocked && incoming().diff(existing()).affectedKeys().hasOnly([
+              'tempMin', 'tempMax', 'rhMin', 'rhMax', 'zakatRate',
+              'investorShareRate', 'managerShareRate', 'adminWa',
+              'invoicePrefix', 'farmAddress', 'bankAccount',
+              'openingCashBalance', 'openingCashLocked',
+              'includeDepreciationInProfit', 'depreciationMethod', 'closedPeriods',
+              'optionalModules', 'waTemplates', 'driveFolderUrl', 'archivedCycleIds', 'updatedAt'
+            ])) ||
+            (existing().openingCashLocked
+              && incoming().openingCashBalance == existing().openingCashBalance
+              && incoming().openingCashLocked == true
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'tempMin', 'tempMax', 'rhMin', 'rhMax', 'zakatRate',
+                'investorShareRate', 'managerShareRate', 'adminWa',
+                'invoicePrefix', 'farmAddress', 'bankAccount',
+                'includeDepreciationInProfit', 'depreciationMethod', 'closedPeriods',
+                'optionalModules', 'waTemplates', 'driveFolderUrl', 'archivedCycleIds', 'updatedAt'
+              ]))
+          )
+        );
+        allow delete: if isSuperAdmin() && isValidId(tenantId) && isValidId(settingId)
+          && settingId != 'invoiceTemplate'
+          && settingId != 'documentTemplate'
+          && settingId != 'payment_qris';
+      }
+
+      // --- 3C. Master Data Items ---
+      match /masterItems/{itemId} {
+        allow get: if isSuperAdmin() || (isValidId(tenantId) && isValidId(itemId) && isTenantMember(tenantId));
+        allow list: if isSuperAdmin() || (isValidId(tenantId) && isTenantMember(tenantId));
+        allow create: if isSuperAdmin() || (
+          isValidId(tenantId) && isValidId(itemId)
+          && isValidMasterItem(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isTenantInitialProvision(tenantId) || isManagement(tenantId))
+        );
+        allow update: if isSuperAdmin() || (
+          isValidId(tenantId) && isValidId(itemId)
+          && isValidMasterItem(incoming())
+          && incoming().kind == existing().kind
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isManagement(tenantId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'codeNormalized', 'name', 'active', 'meta', 'updatedAt'])
+        );
+        allow delete: if isSuperAdmin() || (isValidId(tenantId) && isValidId(itemId) && isManagement(tenantId));
+      }
+
+      // --- 3C2. Master Data Satuan (Units) ---
+      match /units/{unitId} {
+        allow get: if isSuperAdmin() || (isValidId(tenantId) && isValidId(unitId) && isTenantMember(tenantId));
+        allow list: if isSuperAdmin() || (isValidId(tenantId) && isTenantMember(tenantId));
+        allow create: if isSuperAdmin() || (
+          isValidId(tenantId) && isValidId(unitId)
+          && isValidUnit(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isTenantInitialProvision(tenantId) || isManagement(tenantId))
+        );
+        allow update: if isSuperAdmin() || (
+          isValidId(tenantId) && isValidId(unitId)
+          && isValidUnit(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isManagement(tenantId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'codeNormalized', 'name', 'symbol', 'category', 'isActive', 'updatedAt'])
+        );
+        allow delete: if isSuperAdmin() || (isValidId(tenantId) && isValidId(unitId) && isManagement(tenantId));
+      }
+
+      // --- 3C3. Master Data Penjual (Sellers) ---
+      match /sellers/{sellerId} {
+        allow get: if isSuperAdmin() || (isValidId(tenantId) && isValidId(sellerId) && isTenantMember(tenantId));
+        allow list: if isSuperAdmin() || (isValidId(tenantId) && isTenantMember(tenantId));
+        allow create: if isSuperAdmin() || (
+          isValidId(tenantId) && isValidId(sellerId)
+          && isValidSeller(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isTenantInitialProvision(tenantId) || isManagement(tenantId))
+        );
+        allow update: if isSuperAdmin() || (
+          isValidId(tenantId) && isValidId(sellerId)
+          && isValidSeller(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isManagement(tenantId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'codeNormalized', 'name', 'phone', 'roleLabel', 'isActive', 'updatedAt'])
+        );
+        allow delete: if isSuperAdmin() || (isValidId(tenantId) && isValidId(sellerId) && isManagement(tenantId));
+      }
+
+      // --- 3C4. Consolidated Invoices (Invoice Gabungan per Pelanggan & Tanggal) ---
+      match /invoices/{invoiceId} {
+        allow get: if isSuperAdmin() || (isValidId(tenantId) && isValidId(invoiceId) && isTenantMember(tenantId));
+        allow list: if isSuperAdmin() || (isValidId(tenantId) && isTenantMember(tenantId));
+        allow create: if isSuperAdmin() || (
+          isValidId(tenantId) && isValidId(invoiceId)
+          && isValidConsolidatedInvoice(incoming())
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isOpsOrManagement(tenantId)
+        );
+        allow update: if isSuperAdmin() || (
+          isValidId(tenantId) && isValidId(invoiceId)
+          && isValidConsolidatedInvoice(incoming())
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isOpsOrManagement(tenantId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'dateFrom', 'dateTo', 'dueDate',
+            'transactionIds', 'sourceTransactionIds', 'penjualIds', 'sellerNames',
+            'settlementStatus', 'totalAmount', 'paidAmount', 'remainingAmount',
+            'paymentStatus', 'status', 'paymentMethod', 'paidAt',
+            'lastReceiptId', 'lastReceiptNumber', 'customerPhone',
+            'items', 'notes', 'updatedBy', 'updatedAt'
+          ])
+        );
+        allow delete: if isSuperAdmin() || (isValidId(tenantId) && isValidId(invoiceId) && isManagement(tenantId));
+      }
+
+      // --- 3C5. Official Receipts / Kwitansi (v3.0 — Integrated with Invoices & Cash Ledger) ---
+      match /receipts/{receiptId} {
+        allow get: if isSuperAdmin() || (isValidId(tenantId) && isValidId(receiptId) && isTenantMember(tenantId));
+        allow list: if isSuperAdmin() || (isValidId(tenantId) && isTenantMember(tenantId));
+        allow create: if isSuperAdmin() || (
+          isValidId(tenantId) && isValidId(receiptId)
+          && isValidReceipt(incoming())
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isOpsOrManagement(tenantId)
+        );
+        allow update: if isSuperAdmin() || (
+          isValidId(tenantId) && isValidId(receiptId)
+          && isValidReceipt(incoming())
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isOpsOrManagement(tenantId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'paymentDate', 'amountPaid', 'amountInWords', 'paymentMethodId',
+            'paymentMethodName', 'paymentType', 'status', 'description', 'attachmentUrl', 'updatedAt'
+          ])
+        );
+        allow delete: if isSuperAdmin() || (isValidId(tenantId) && isValidId(receiptId) && isManagement(tenantId));
+      }
+
+      // --- 3C6. Profit Sharing Snapshots (v3.0 — Waterfall Tutup Buku, Investor Scoped RBAC) ---
+      match /profitSharingSnapshots/{snapshotId} {
+        allow get: if isSuperAdmin() || (isValidId(tenantId) && isValidId(snapshotId) && (
+          isManagement(tenantId) ||
+          (isInvestor(tenantId) && existing().investorId == memberInvestorId(tenantId))
+        ));
+        allow list: if isSuperAdmin() || (isValidId(tenantId) && (
+          isManagement(tenantId) ||
+          (isInvestor(tenantId) && existing().investorId == memberInvestorId(tenantId))
+        ));
+        allow create: if isSuperAdmin() || (
+          isValidId(tenantId) && isValidId(snapshotId)
+          && isValidProfitSharingSnapshot(incoming())
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isManagement(tenantId)
+        );
+        allow update: if isSuperAdmin() || (
+          isValidId(tenantId) && isValidId(snapshotId)
+          && isValidProfitSharingSnapshot(incoming())
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (isManagement(tenantId) && incoming().diff(existing()).affectedKeys().hasOnly([
+              'periodLabel', 'cycleId', 'dateFrom', 'dateTo',
+              'investorId', 'investorCode', 'investorName', 'investorPhone',
+              'ownershipPct', 'baglogCount', 'status', 'config',
+              'totalRevenue', 'opexAmount', 'baglogReserveAmount', 'capexDepreciationAmount',
+              'zakatBeforeAmount', 'netDistributable', 'investorGrossShare',
+              'zakatAfterAmount', 'principalReturnAmount', 'netPayableToInvestor',
+              'managerShareAmount', 'pmdTransactionId', 'pmdTxNumber', 'paidAt',
+              'notes', 'signatureSvgPath', 'signerName', 'signedAt',
+              'investorConfirmedAt', 'investorSignatureSvgPath', 'updatedAt'
+            ])) ||
+            (isInvestor(tenantId)
+              && existing().investorId == memberInvestorId(tenantId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'investorSignatureSvgPath', 'investorConfirmedAt', 'updatedAt'
+              ]))
+          )
+        );
+        allow delete: if isSuperAdmin() || (isValidId(tenantId) && isValidId(snapshotId) && isManagement(tenantId));
+      }
+
+      // --- 3D. Transactions (9 Codes — Full Founder Access + Role Scoped Member Access) ---
+      match /transactions/{txId} {
+        allow get: if isSuperAdmin() || (isValidId(tenantId) && isValidId(txId) && (
+          isManagement(tenantId) ||
+          isInvestor(tenantId) ||
+          (isPengelola(tenantId) && existing().txCode in ['PJL', 'OPX'])
+        ));
+        allow list: if isSuperAdmin() || (isValidId(tenantId) && (
+          isManagement(tenantId) ||
+          isInvestor(tenantId) ||
+          (isPengelola(tenantId) && existing().txCode in ['PJL', 'OPX'])
+        ));
+        allow create: if isSuperAdmin() || (
+          isValidId(tenantId) && isValidId(txId)
+          && isValidTransaction(incoming())
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            isManagement(tenantId) ||
+            (isPengelola(tenantId) && incoming().txCode in ['PJL', 'OPX'])
+          )
+        );
+        allow update: if isSuperAdmin() || (
+          isValidId(tenantId) && isValidId(txId)
+          && isValidTransaction(incoming())
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (isManagement(tenantId) && incoming().diff(existing()).affectedKeys().hasOnly([
+              'txNumber', 'date', 'txCode', 'category', 'categoryId',
+              'salesChannel', 'salesTypeId', 'ownerName', 'ownerId',
+              'penjualId', 'sellerId', 'sellerName',
+              'investorId', 'workerId', 'counterparty', 'customerId', 'vendorId',
+              'description', 'productName', 'productId', 'assetId',
+              'quantity', 'unit', 'satuanId', 'unitPrice', 'total', 'paidAmount', 'remainingAmount',
+              'paymentStatus', 'paymentStatusId', 'status', 'paymentMethod', 'paymentMethodId',
+              'cycleId', 'notes', 'invoiceNumber', 'invoiceId', 'invoiceStatus',
+              'lastReceiptId', 'lastReceiptNumber', 'paidAt',
+              'attachmentUrl', 'isActive', 'postingStatus', 'updatedBy', 'updatedAt'
+            ])) ||
+            (isPengelola(tenantId)
+              && existing().txCode in ['PJL', 'OPX']
+              && incoming().txCode == existing().txCode
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'date', 'category', 'categoryId', 'salesChannel', 'salesTypeId',
+                'ownerName', 'ownerId', 'penjualId', 'sellerId', 'sellerName',
+                'counterparty', 'customerId', 'vendorId',
+                'description', 'productName', 'productId', 'assetId',
+                'quantity', 'unit', 'satuanId', 'unitPrice', 'total', 'paidAmount', 'remainingAmount',
+                'paymentStatus', 'paymentStatusId', 'status', 'paymentMethod', 'paymentMethodId',
+                'notes', 'invoiceNumber', 'invoiceId', 'invoiceStatus',
+                'lastReceiptId', 'lastReceiptNumber', 'paidAt',
+                'attachmentUrl', 'isActive', 'postingStatus', 'updatedBy', 'updatedAt'
+              ]))
+          )
+        );
+        allow delete: if isSuperAdmin() || (isValidId(tenantId) && isValidId(txId) && isManagement(tenantId));
+      }
+
+      // --- 3E. Production Logs ---
+      match /productionLogs/{logId} {
+        allow get: if isSuperAdmin() || (isValidId(tenantId) && isValidId(logId) && isTenantMember(tenantId));
+        allow list: if isSuperAdmin() || (isValidId(tenantId) && isTenantMember(tenantId));
+        allow create: if isSuperAdmin() || (
+          isValidId(tenantId) && isValidId(logId)
+          && isValidProductionLog(incoming())
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isOpsOrManagement(tenantId)
+        );
+        allow update: if isSuperAdmin() || (
+          isValidId(tenantId) && isValidId(logId)
+          && isValidProductionLog(incoming())
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isOpsOrManagement(tenantId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'date', 'cycleId', 'harvestKg', 'gradeAKg', 'gradeBKg', 'gradeBsKg', 'shrinkageKg', 'notes', 'updatedAt'
+          ])
+        );
+        allow delete: if isSuperAdmin() || (isValidId(tenantId) && isValidId(logId) && isManagement(tenantId));
+      }
+
+      // --- 3F. Climate Logs (C & RH) ---
+      match /climateLogs/{logId} {
+        allow get: if isSuperAdmin() || (isValidId(tenantId) && isValidId(logId) && isTenantMember(tenantId));
+        allow list: if isSuperAdmin() || (isValidId(tenantId) && isTenantMember(tenantId));
+        allow create: if isSuperAdmin() || (
+          isValidId(tenantId) && isValidId(logId)
+          && isValidClimateLog(incoming())
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isOpsOrManagement(tenantId)
+        );
+        allow update: if isSuperAdmin() || (
+          isValidId(tenantId) && isValidId(logId)
+          && isValidClimateLog(incoming())
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isOpsOrManagement(tenantId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'date', 'cycleId', 'temp07', 'rh07', 'temp12', 'rh12',
+            'temp15', 'rh15', 'notes', 'updatedAt'
+          ])
+        );
+        allow delete: if isSuperAdmin() || (isValidId(tenantId) && isValidId(logId) && isManagement(tenantId));
+      }
+
+      // --- 3G. Attendance & Worker Wages (Hidden from Investor) ---
+      match /attendanceLogs/{logId} {
+        allow get: if isSuperAdmin() || (isValidId(tenantId) && isValidId(logId) && isOpsOrManagement(tenantId));
+        allow list: if isSuperAdmin() || (isValidId(tenantId) && isOpsOrManagement(tenantId));
+        allow create: if isSuperAdmin() || (
+          isValidId(tenantId) && isValidId(logId)
+          && isValidAttendanceLog(incoming())
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isOpsOrManagement(tenantId)
+        );
+        allow update: if isSuperAdmin() || (
+          isValidId(tenantId) && isValidId(logId)
+          && isValidAttendanceLog(incoming())
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (isManagement(tenantId) && incoming().diff(existing()).affectedKeys().hasOnly([
+              'date', 'cycleId', 'workerId', 'workerName', 'wageScheme',
+              'rateSnapshot', 'workDays', 'harvestKg', 'totalWage', 'paid', 'notes', 'updatedAt'
+            ])) ||
+            // Pengelola can edit attendance quantities without tampering with wageScheme or rateSnapshot
+            (isPengelola(tenantId)
+              && incoming().wageScheme == existing().wageScheme
+              && incoming().rateSnapshot == existing().rateSnapshot
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'date', 'workDays', 'harvestKg', 'totalWage', 'notes', 'updatedAt'
+              ]))
+          )
+        );
+        allow delete: if isSuperAdmin() || (isValidId(tenantId) && isValidId(logId) && isManagement(tenantId));
+      }
+
+      // --- 3H. Operational v2.0 Subcollections ---
+      match /baglogBatches/{docId} {
+        allow get, list: if isSuperAdmin() || (isValidId(tenantId) && isTenantMember(tenantId));
+        allow create, update: if isSuperAdmin() || (isValidId(tenantId) && isValidId(docId) && isOpsOrManagement(tenantId) && isValidOperationalDoc(incoming()));
+        allow delete: if isSuperAdmin() || (isValidId(tenantId) && isValidId(docId) && isManagement(tenantId));
+      }
+      match /contaminationLogs/{docId} {
+        allow get, list: if isSuperAdmin() || (isValidId(tenantId) && isTenantMember(tenantId));
+        allow create, update: if isSuperAdmin() || (isValidId(tenantId) && isValidId(docId) && isOpsOrManagement(tenantId) && isValidOperationalDoc(incoming()));
+        allow delete: if isSuperAdmin() || (isValidId(tenantId) && isValidId(docId) && isManagement(tenantId));
+      }
+      match /sopTasks/{docId} {
+        allow get, list: if isSuperAdmin() || (isValidId(tenantId) && isOpsOrManagement(tenantId));
+        allow create, update: if isSuperAdmin() || (isValidId(tenantId) && isValidId(docId) && isOpsOrManagement(tenantId) && isValidOperationalDoc(incoming()));
+        allow delete: if isSuperAdmin() || (isValidId(tenantId) && isValidId(docId) && isManagement(tenantId));
+      }
+      match /preOrders/{docId} {
+        allow get, list: if isSuperAdmin() || (isValidId(tenantId) && isTenantMember(tenantId));
+        allow create, update: if isSuperAdmin() || (isValidId(tenantId) && isValidId(docId) && isOpsOrManagement(tenantId) && isValidOperationalDoc(incoming()));
+        allow delete: if isSuperAdmin() || (isValidId(tenantId) && isValidId(docId) && isManagement(tenantId));
+      }
+      match /baglogProduction/{docId} {
+        allow get, list: if isSuperAdmin() || (isValidId(tenantId) && isOpsOrManagement(tenantId));
+        allow create, update: if isSuperAdmin() || (isValidId(tenantId) && isValidId(docId) && isOpsOrManagement(tenantId) && isValidOperationalDoc(incoming()));
+        allow delete: if isSuperAdmin() || (isValidId(tenantId) && isValidId(docId) && isManagement(tenantId));
+      }
+      match /processedProducts/{docId} {
+        allow get, list: if isSuperAdmin() || (isValidId(tenantId) && isOpsOrManagement(tenantId));
+        allow create, update: if isSuperAdmin() || (isValidId(tenantId) && isValidId(docId) && isOpsOrManagement(tenantId) && isValidOperationalDoc(incoming()));
+        allow delete: if isSuperAdmin() || (isValidId(tenantId) && isValidId(docId) && isManagement(tenantId));
+      }
+      match /inventoryItems/{docId} {
+        allow get, list: if isSuperAdmin() || (isValidId(tenantId) && isOpsOrManagement(tenantId));
+        allow create, update: if isSuperAdmin() || (isValidId(tenantId) && isValidId(docId) && isOpsOrManagement(tenantId) && isValidOperationalDoc(incoming()));
+        allow delete: if isSuperAdmin() || (isValidId(tenantId) && isValidId(docId) && isManagement(tenantId));
+      }
+
+      // --- 3I. Audit Trail (Immutable Updates; Full Founder Access) ---
+      match /auditLogs/{logId} {
+        allow get, list: if isSuperAdmin() || (isValidId(tenantId) && isManagement(tenantId));
+        allow create: if isSuperAdmin() || (
+          isValidId(tenantId) && isValidId(logId)
+          && isOpsOrManagement(tenantId)
+          && isValidAuditLog(incoming())
+          && incoming().timestamp == request.time
+        );
+        allow update: if false;
+        allow delete: if isSuperAdmin() || (isValidId(tenantId) && isValidId(logId) && isManagement(tenantId));
+      }
+
+      // --- 3J. Cycle Archive Summaries (Compact Permanent Snapshots — Spark 1 GiB Saver) ---
+      match /cycleSummaries/{cycleId} {
+        allow get: if isSuperAdmin() || (isValidId(tenantId) && isValidId(cycleId) && isTenantMember(tenantId));
+        allow list: if isSuperAdmin() || (isValidId(tenantId) && isTenantMember(tenantId));
+        allow create: if isSuperAdmin() || (
+          isValidId(tenantId) && isValidId(cycleId)
+          && isManagement(tenantId)
+          && isValidCycleSummary(incoming())
+          && incoming().archivedAt == request.time
+          && incoming().updatedAt == request.time
+        );
+        allow update: if isSuperAdmin() || (
+          isValidId(tenantId) && isValidId(cycleId)
+          && isManagement(tenantId)
+          && isValidCycleSummary(incoming())
+          && incoming().updatedAt == request.time
+        );
+        allow delete: if isSuperAdmin() || (isValidId(tenantId) && isValidId(cycleId) && isManagement(tenantId));
+      }
+    }
+  }
+}

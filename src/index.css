@@ -1,0 +1,499 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-size: 0.875rem;
+    line-height: 1.5;
+    letter-spacing: 0em;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    text-wrap: balance;
+  }
+
+  table th {
+    font-size: 0.6875rem;
+    line-height: 1.3;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  table td {
+    font-size: 0.8125rem;
+    line-height: 1.45;
+    letter-spacing: 0.005em;
+  }
+
+  /* Global tactile press 0.96 + spring curve on interactive buttons */
+  button:not(:disabled):not([data-no-press="true"]) {
+    transition: transform 220ms cubic-bezier(0.32, 0.72, 0, 1), background-color 180ms ease, border-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
+  }
+  button:not(:disabled):not([data-no-press="true"]):active {
+    transform: scale(0.96);
+  }
+
+  ::selection {
+    background-color: rgba(11, 93, 42, 0.16);
+    color: #07110B;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* FamoHUB Typography Scale (Plus Jakarta Sans) */
+.type-hero-metric {
+  font-size: 2rem;
+  line-height: 1.15;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+}
+
+.type-kpi-value {
+  font-size: 1.5rem;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.type-modal-title {
+  font-size: 1.125rem;
+  line-height: 1.3;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.type-subheading {
+  font-size: 1rem;
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.type-body {
+  font-size: 0.875rem;
+  line-height: 1.5;
+  font-weight: 400;
+  letter-spacing: 0em;
+}
+
+.type-table-label {
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  font-weight: 500;
+  letter-spacing: 0.005em;
+}
+
+.type-caption {
+  font-size: 0.75rem;
+  line-height: 1.4;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+.type-micro-label {
+  font-size: 0.6875rem;
+  line-height: 1.3;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* ============================================================================
+   SKELETON SHIMMER (Light: #E8EEEA -> #F4F7F5 -> #E8EEEA | Dark: #14241C -> #1E3328 -> #14241C)
+   ============================================================================ */
+@keyframes farmo-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.farmo-shimmer {
+  background: linear-gradient(110deg, #E8EEEA 20%, #F4F7F5 45%, #E8EEEA 70%);
+  background-size: 200% 100%;
+  animation: farmo-shimmer 1.5s infinite linear;
+}
+
+.dark .farmo-shimmer {
+  background: linear-gradient(110deg, #14241C 20%, #1E3328 45%, #14241C 70%);
+  background-size: 200% 100%;
+  animation: farmo-shimmer 1.5s infinite linear;
+}
+
+/* ============================================================================
+   LIQUID AMBIENT BLOBS (GPU transform-only for low CPU footprint)
+   ============================================================================ */
+@keyframes liquid-drift-a {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(42px, -32px, 0) scale(1.09);
+  }
+}
+
+@keyframes liquid-drift-b {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-38px, 36px, 0) scale(1.12);
+  }
+}
+
+@keyframes liquid-drift-c {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(26px, 28px, 0) scale(0.94);
+  }
+}
+
+.liquid-blob-a {
+  animation: liquid-drift-a 14s ease-in-out infinite;
+  will-change: transform;
+}
+.liquid-blob-b {
+  animation: liquid-drift-b 18s ease-in-out infinite;
+  will-change: transform;
+}
+.liquid-blob-c {
+  animation: liquid-drift-c 16s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* ============================================================================
+   FOREST OBSIDIAN DARK MODE SYSTEM (#07110B bg | #0F1F17 cards | #1E3328 border)
+   Ensures every existing page, modal, input, table, and Recharts graph adapts seamlessly.
+   ============================================================================ */
+.dark body {
+  background-color: #07110B;
+  color: #EAF4EE;
+}
+
+.dark .bg-\[\#F6F8F7\],
+.dark .bg-\[\#F6F8F7\]\/85,
+.dark .bg-\[\#F7F6F2\],
+.dark .bg-\[\#F9FBFA\],
+.dark .bg-\[\#F3F6F4\],
+.dark .bg-\[\#F2F6F4\],
+.dark .bg-slate-50,
+.dark .bg-slate-50\/70,
+.dark .bg-slate-50\/50 {
+  background-color: #0A1610;
+}
+
+.dark .bg-white,
+.dark .bg-white\/95,
+.dark .bg-white\/92,
+.dark .bg-white\/90 {
+  background-color: #0F1F17;
+}
+
+.dark .bg-\[\#EDF3EF\],
+.dark .bg-\[\#EDF3EF\]\/70,
+.dark .bg-\[\#EDF3EF\]\/60,
+.dark .bg-slate-100 {
+  background-color: #162B20;
+}
+
+.dark .hover\:bg-\[\#F9FBFA\]:hover,
+.dark .hover\:bg-\[\#F3F6F4\]:hover,
+.dark .hover\:bg-\[\#F2F6F4\]:hover,
+.dark .hover\:bg-slate-50:hover,
+.dark .hover\:bg-slate-50\/80:hover,
+.dark .hover\:bg-slate-50\/70:hover,
+.dark .hover\:bg-slate-100:hover {
+  background-color: #162B20;
+}
+
+.dark .hover\:bg-\[\#EDF3EF\]:hover,
+.dark .hover\:bg-\[\#DFECE4\]:hover {
+  background-color: #1D3729;
+}
+
+.dark .border-\[\#E6ECE8\],
+.dark .border-\[\#E2E8E5\],
+.dark .border-\[\#E3EAE5\],
+.dark .border-\[\#DCE1E7\],
+.dark .border-slate-200,
+.dark .border-slate-200\/80,
+.dark .border-slate-100,
+.dark .border-slate-200\/70 {
+  border-color: #1E3328;
+}
+
+.dark .divide-\[\#E2E8E5\] > :not(:last-child),
+.dark .divide-\[\#E6ECE8\] > :not(:last-child),
+.dark .divide-slate-100 > :not(:last-child) {
+  border-color: #1E3328;
+}
+
+.dark .text-\[\#111C15\],
+.dark .text-\[\#1E293B\],
+.dark .text-slate-900,
+.dark .text-slate-800 {
+  color: #EAF4EE;
+}
+
+.dark .text-\[\#0B3D2C\],
+.dark .text-\[\#0B5D2A\],
+.dark .text-\[\#1A4D3E\] {
+  color: #6EE7B7;
+}
+
+.dark .text-\[\#365246\],
+.dark .text-\[\#3C5043\],
+.dark .text-\[\#334155\],
+.dark .text-slate-700 {
+  color: #C5D9CE;
+}
+
+.dark .text-\[\#54675B\],
+.dark .text-\[\#627569\],
+.dark .text-\[\#6B7E72\],
+.dark .text-\[\#64748B\],
+.dark .text-slate-600,
+.dark .text-slate-500 {
+  color: #8BA697;
+}
+
+.dark input:not([type="checkbox"]):not([type="radio"]),
+.dark select,
+.dark textarea {
+  background-color: #09150F;
+  border-color: #1E3328;
+  color: #EAF4EE;
+}
+
+.dark input::placeholder,
+.dark textarea::placeholder {
+  color: #638071;
+}
+
+/* Recharts Dark Mode readability */
+.dark .recharts-cartesian-grid line {
+  stroke: #1E3328 !important;
+}
+.dark .recharts-cartesian-axis-tick-value,
+.dark .recharts-text {
+  fill: #8BA697 !important;
+}
+.dark .recharts-default-tooltip {
+  background-color: #0F1F17 !important;
+  border-color: #1E3328 !important;
+  color: #EAF4EE !important;
+  border-radius: 12px !important;
+}
+.dark .recharts-tooltip-label {
+  color: #EAF4EE !important;
+}
+.dark .recharts-legend-item-text {
+  color: #C5D9CE !important;
+}
+
+/* Invoice PNG capture card always forces pure light print surface even in Dark Mode */
+.invoice-print-surface,
+.dark .invoice-print-surface {
+  background-color: #FFFFFF !important;
+  color: #111C15 !important;
+}
+.invoice-print-surface *,
+.dark .invoice-print-surface * {
+  border-color: #E2E8E5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(11, 93, 42, 0.2);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(11, 93, 42, 0.36);
+}
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(110, 231, 183, 0.2);
+}
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(110, 231, 183, 0.35);
+}
+
+.sidebar-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+.sidebar-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.sidebar-scroll::-webkit-scrollbar-thumb {
+  background: #D0D8D3;
+  border-radius: 9999px;
+}
+.sidebar-scroll::-webkit-scrollbar-thumb:hover {
+  background: #A9B7AF;
+}
+.dark .sidebar-scroll::-webkit-scrollbar-thumb {
+  background: #1E3328;
+}
+.dark .sidebar-scroll::-webkit-scrollbar-thumb:hover {
+  background: #2C4A3B;
+}
+
+/* Print-only portal stays hidden on screen */
+#farmo-print-portal,
+#farmo-qr-print-portal {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 11mm;
+  }
+
+  html,
+  body,
+  .dark body {
+    background: #FFFFFF !important;
+    color: #111827 !important;
+    height: auto !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .no-print,
+  .print\:hidden,
+  aside,
+  nav,
+  header.app-topbar {
+    display: none !important;
+  }
+
+  /* When PrintPreviewModal is active, isolate #farmo-print-portal completely */
+  body.farmo-printing #root,
+  body.farmo-qr-printing #root {
+    display: none !important;
+  }
+
+  body.farmo-printing #farmo-print-portal {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    background: #FFFFFF !important;
+    color: #111827 !important;
+  }
+
+  body.farmo-qr-printing #farmo-qr-print-portal {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    background: #FFFFFF !important;
+    color: #111827 !important;
+  }
+
+  .qr-label-print-grid {
+    display: grid !important;
+    grid-template-columns: repeat(3, 60mm) !important;
+    gap: 4mm !important;
+    justify-content: start !important;
+  }
+
+  .qr-label-print-card {
+    width: 60mm !important;
+    height: 40mm !important;
+    border: 1px dashed #94A3B8 !important;
+    border-radius: 3mm !important;
+    padding: 2.6mm !important;
+    background: #FFFFFF !important;
+    color: #0F172A !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    box-sizing: border-box !important;
+  }
+
+  /* Force pure light ink-saving surfaces even when app is in Dark Mode */
+  #farmo-print-portal *,
+  #farmo-qr-print-portal *,
+  .farmo-print-sheet,
+  .farmo-print-sheet * {
+    color-scheme: light !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+
+  .farmo-print-sheet,
+  .dark .farmo-print-sheet {
+    background-color: #FFFFFF !important;
+    color: #111827 !important;
+  }
+
+  .farmo-print-table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+  }
+
+  .farmo-print-table thead {
+    display: table-header-group !important;
+  }
+
+  .farmo-print-table tfoot {
+    display: table-footer-group !important;
+  }
+
+  .farmo-print-table th,
+  .farmo-print-table td {
+    border: 1px solid #D1D5DB !important;
+    color: #111827 !important;
+  }
+
+  .farmo-print-table th {
+    background-color: #F3F4F6 !important;
+  }
+
+  .farmo-print-table tr,
+  .print-avoid-break {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+}
+

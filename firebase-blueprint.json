@@ -1,0 +1,740 @@
+{
+  "entities": {
+    "Registration": {
+      "title": "Registration",
+      "description": "Pendaftaran petani mitra baru menunggu persetujuan Super Admin via WhatsApp.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "farmName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "ownerName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "baglogCapacity": { "type": "number" },
+        "whatsapp": { "type": "string", "minLength": 8, "maxLength": 25, "pattern": "^[0-9+\\-\\s]+$" },
+        "status": { "type": "string", "enum": ["pending", "active", "rejected"] },
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "rejectionReason": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "farmName", "ownerName", "city", "baglogCapacity", "whatsapp", "status", "tenantId", "rejectionReason", "createdAt", "updatedAt"]
+    },
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Indeks keanggotaan aktif pengguna ke workspace tenant tertentu.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "tenantId": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "farmName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["management", "pengelola", "investor"] },
+        "investorId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "tenantId", "farmName", "role", "investorId", "status", "updatedAt"]
+    },
+    "Tenant": {
+      "title": "Tenant",
+      "description": "Dokumen root workspace multi-tenant milik masing-masing farm jamur tiram.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "farmName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "baglogCapacity": { "type": "number" },
+        "whatsapp": { "type": "string", "maxLength": 25 },
+        "status": { "type": "string", "enum": ["active", "suspended", "expired"] },
+        "enabledModules": { "type": "array", "items": { "type": "string" } },
+        "plan": { "type": "string", "enum": ["FREE_MITRA", "STARTER", "PRO"] },
+        "validUntil": { "type": "string", "maxLength": 10 },
+        "maxMembers": { "type": ["number", "null"], "description": "Batas maksimal anggota aktif; null berarti Unlimited." },
+        "currentMemberCount": { "type": "integer", "minimum": 0, "description": "Jumlah anggota aktif tersinkron otomatis dari tenants/{tenantId}/members." },
+        "lastActiveAt": { "type": "string", "format": "date-time" },
+        "lastMasterSyncAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "farmName", "ownerUid", "ownerName", "city", "baglogCapacity", "whatsapp", "status", "createdAt", "updatedAt"]
+    },
+    "TenantMember": {
+      "title": "TenantMember",
+      "description": "Daftar anggota dan peran RBAC di dalam satu tenant.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["management", "pengelola", "investor"] },
+        "investorId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "investorId", "status", "createdAt", "updatedAt"]
+    },
+    "TenantSettings": {
+      "title": "TenantSettings",
+      "description": "Parameter sistem farm: batas ideal suhu/RH, zakat, porsi profit sharing, WA admin, dan saldo awal.",
+      "type": "object",
+      "properties": {
+        "tempMin": { "type": "number" },
+        "tempMax": { "type": "number" },
+        "rhMin": { "type": "number" },
+        "rhMax": { "type": "number" },
+        "zakatRate": { "type": "number" },
+        "investorShareRate": { "type": "number" },
+        "managerShareRate": { "type": "number" },
+        "adminWa": { "type": "string", "maxLength": 25 },
+        "invoicePrefix": { "type": "string", "maxLength": 20 },
+        "farmAddress": { "type": "string", "maxLength": 250 },
+        "bankAccount": { "type": "string", "maxLength": 150 },
+        "openingCashBalance": { "type": "number" },
+        "openingCashLocked": { "type": "boolean" },
+        "waTemplates": { "type": "object" },
+        "driveFolderUrl": { "type": "string", "maxLength": 600 },
+        "archivedCycleIds": { "type": "array", "items": { "type": "string" } },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tempMin", "tempMax", "rhMin", "rhMax", "zakatRate", "investorShareRate", "managerShareRate", "adminWa", "invoicePrefix", "farmAddress", "bankAccount", "openingCashBalance", "openingCashLocked", "updatedAt"]
+    },
+    "InvoiceTemplateSettings": {
+      "title": "InvoiceTemplateSettings",
+      "description": "Pengaturan desain & struktur output Invoice Penjualan (PDF & PNG) per tenant, hemat kuota Spark (1 dokumen per tenant).",
+      "type": "object",
+      "properties": {
+        "pdfPaperSize": { "type": "string", "enum": ["A4", "A5", "Letter"] },
+        "pdfOrientation": { "type": "string", "enum": ["portrait", "landscape"] },
+        "pngWidth": { "type": "number", "enum": [1080, 1200, 1600] },
+        "pngScale": { "type": "number", "enum": [2, 3] },
+        "headerBgColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "accentColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "secondaryAccentColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "headerStyle": { "type": "string", "enum": ["dark-banner", "light-classic", "minimal"] },
+        "useDocumentTemplateKop": { "type": "boolean" },
+        "showLogo": { "type": "boolean" },
+        "showAddressInHeader": { "type": "boolean" },
+        "showDueDate": { "type": "boolean" },
+        "showDueDateWarningBadge": { "type": "boolean" },
+        "showSellerName": { "type": "boolean" },
+        "showPaymentStatusBadge": { "type": "boolean" },
+        "showPaymentInfo": { "type": "boolean" },
+        "showWatermark": { "type": "boolean" },
+        "showSignature": { "type": "boolean" },
+        "signatureLabelLeft": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "signatureLabelRight": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "invoiceTitle": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "billToLabel": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "paymentInfoText": { "type": "string", "maxLength": 300 },
+        "footerNote": { "type": "string", "maxLength": 200 },
+        "termsAndConditions": { "type": "string", "maxLength": 500 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["pdfPaperSize", "pdfOrientation", "pngWidth", "pngScale", "headerBgColor", "accentColor", "secondaryAccentColor", "headerStyle", "useDocumentTemplateKop", "showLogo", "showAddressInHeader", "showDueDate", "showDueDateWarningBadge", "showSellerName", "showPaymentStatusBadge", "showPaymentInfo", "showWatermark", "showSignature", "signatureLabelLeft", "signatureLabelRight", "invoiceTitle", "billToLabel", "paymentInfoText", "footerNote", "termsAndConditions", "updatedBy", "updatedAt"]
+    },
+    "DocumentTemplateSettings": {
+      "title": "DocumentTemplateSettings",
+      "description": "Pengaturan Kop Surat, Logo (URL publik / default, anti-base64), Header & Footer global seluruh dokumen cetak & PDF per tenant.",
+      "type": "object",
+      "properties": {
+        "logoUrl": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "logoPosition": { "type": "string", "enum": ["left", "center", "right"] },
+        "logoSizePx": { "type": "number", "minimum": 36, "maximum": 96 },
+        "showLogo": { "type": "boolean" },
+        "companyName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "tagline": { "type": "string", "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 240 },
+        "phone": { "type": "string", "maxLength": 60 },
+        "email": { "type": "string", "maxLength": 120 },
+        "websiteOrSocial": { "type": "string", "maxLength": 160 },
+        "headerAlignment": { "type": "string", "enum": ["left", "center"] },
+        "companyNameColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "showDividerLine": { "type": "boolean" },
+        "dividerStyle": { "type": "string", "enum": ["solid", "double", "dashed"] },
+        "dividerColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "fontFamily": { "type": "string", "enum": ["Plus Jakarta Sans"] },
+        "showPrintDate": { "type": "boolean" },
+        "showPrintedBy": { "type": "boolean" },
+        "footerText": { "type": "string", "maxLength": 240 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["logoUrl", "logoPosition", "logoSizePx", "showLogo", "companyName", "tagline", "address", "phone", "email", "websiteOrSocial", "headerAlignment", "companyNameColor", "showDividerLine", "dividerStyle", "dividerColor", "fontFamily", "showPrintDate", "showPrintedBy", "footerText", "updatedBy", "updatedAt"]
+    },
+    "MasterItem": {
+      "title": "MasterItem",
+      "description": "Entitas master data (jenis transaksi, kategori, jenis penjualan, metode/status pembayaran, aset, pemilik, pemodal, siklus, pekerja, pelanggan, vendor, produk, COA, mapping akun).",
+      "type": "object",
+      "properties": {
+        "kind": { "type": "string", "enum": ["txType", "category", "salesType", "paymentMethod", "paymentStatus", "product", "asset", "owner", "cycle", "investor", "worker", "customer", "vendor", "coa", "accountMapping"] },
+        "code": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "codeNormalized": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "active": { "type": "boolean" },
+        "meta": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["kind", "code", "name", "active", "meta", "createdAt", "updatedAt"]
+    },
+    "UnitItem": {
+      "title": "UnitItem",
+      "description": "Master Data Satuan (unit pengukuran seperti Kg, Pcs, Pack, Baglog, Liter, Gram) sebagai Single Source of Truth.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "codeNormalized": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "symbol": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "category": { "type": "string", "enum": ["", "Berat", "Kemasan", "Jumlah", "Waktu", "Lainnya"] },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "name", "symbol", "isActive", "createdAt", "updatedAt"]
+    },
+    "SellerItem": {
+      "title": "SellerItem",
+      "description": "Master Data Penjual (PNJ-001 dst.), terpisah ketat dari Data Pekerja, sebagai Single Source of Truth untuk field Penjual pada Transaksi dan Invoice.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "codeNormalized": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "roleLabel": { "type": "string", "maxLength": 60 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "name", "isActive", "createdAt", "updatedAt"]
+    },
+    "ConsolidatedInvoice": {
+      "title": "ConsolidatedInvoice",
+      "description": "Invoice Gabungan per pelanggan & tanggal/rentang tanggal yang mengagregasi dan auto-merge transaksi penjualan (PJL) secara atomik dengan jatuh tempo dan daur ulang nomor urut bulanan.",
+      "type": "object",
+      "properties": {
+        "invoiceNumber": { "type": "string", "minLength": 3, "maxLength": 64 },
+        "sequenceNumber": { "type": "integer", "minimum": 1, "maximum": 999999 },
+        "periodKey": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "pelangganId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "customerPhone": { "type": "string", "maxLength": 30 },
+        "dateFrom": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "dateTo": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "issueDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "dueDate": { "type": "string", "maxLength": 10 },
+        "issuedAt": { "type": "string", "maxLength": 64 },
+        "issuedBy": { "type": "string", "maxLength": 128 },
+        "paidAt": { "type": "string", "maxLength": 64 },
+        "transactionIds": { "type": "array", "items": { "type": "string" } },
+        "sourceTransactionIds": { "type": "array", "items": { "type": "string" } },
+        "penjualIds": { "type": "array", "items": { "type": "string" } },
+        "sellerNames": { "type": "array", "items": { "type": "string" } },
+        "items": { "type": "array", "items": { "type": "object" } },
+        "totalAmount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "remainingAmount": { "type": "number" },
+        "settlementStatus": { "type": "string", "enum": ["PIUTANG", "UTANG", "LUNAS"] },
+        "paymentStatus": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "status": { "type": "string", "maxLength": 40 },
+        "paymentMethod": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "lastReceiptId": { "type": "string", "maxLength": 128 },
+        "lastReceiptNumber": { "type": "string", "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["invoiceNumber", "pelangganId", "customerName", "dateFrom", "dateTo", "issueDate", "transactionIds", "penjualIds", "sellerNames", "items", "totalAmount", "paidAmount", "remainingAmount", "paymentStatus", "paymentMethod", "notes", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Satu pusat pencatatan transaksi (9 kode standar: UTG, KSB, MDL, PTG, CPX, OPX, PMD, PJL, REK).",
+      "type": "object",
+      "properties": {
+        "txNumber": { "type": "string", "minLength": 3, "maxLength": 64 },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "txCode": { "type": "string", "enum": ["UTG", "KSB", "MDL", "PTG", "CPX", "OPX", "PMD", "PJL", "REK"] },
+        "category": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "categoryId": { "type": "string", "maxLength": 128 },
+        "salesChannel": { "type": "string", "maxLength": 60 },
+        "salesTypeId": { "type": "string", "maxLength": 128 },
+        "ownerName": { "type": "string", "maxLength": 120 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "penjualId": { "type": "string", "maxLength": 128 },
+        "sellerId": { "type": "string", "maxLength": 128 },
+        "sellerName": { "type": "string", "maxLength": 120 },
+        "investorId": { "type": "string", "maxLength": 128 },
+        "workerId": { "type": "string", "maxLength": 128 },
+        "counterparty": { "type": "string", "maxLength": 120 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "vendorId": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "productName": { "type": "string", "maxLength": 120 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "assetId": { "type": "string", "maxLength": 128 },
+        "quantity": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 30 },
+        "satuanId": { "type": "string", "maxLength": 128 },
+        "unitPrice": { "type": "number" },
+        "total": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "remainingAmount": { "type": "number" },
+        "paymentStatus": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "paymentStatusId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "maxLength": 40 },
+        "paymentMethod": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "paymentMethodId": { "type": "string", "maxLength": 128 },
+        "cycleId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "invoiceNumber": { "type": "string", "maxLength": 64 },
+        "invoiceId": { "type": "string", "maxLength": 128 },
+        "invoiceStatus": { "type": "string", "enum": ["", "PIUTANG", "UTANG", "LUNAS"] },
+        "lastReceiptId": { "type": "string", "maxLength": 128 },
+        "lastReceiptNumber": { "type": "string", "maxLength": 64 },
+        "paidAt": { "type": "string", "maxLength": 64 },
+        "attachmentUrl": { "type": "string", "maxLength": 600 },
+        "isActive": { "type": "boolean" },
+        "postingStatus": { "type": "string", "enum": ["posted", "draft"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["txNumber", "date", "txCode", "category", "total", "paidAmount", "paymentStatus", "paymentMethod", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ProductionLog": {
+      "title": "ProductionLog",
+      "description": "Log panen aktual harian per siklus budidaya termasuk sortasi Grade A/B/BS dan susut bobot.",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "cycleId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "harvestKg": { "type": "number" },
+        "gradeAKg": { "type": "number" },
+        "gradeBKg": { "type": "number" },
+        "gradeBsKg": { "type": "number" },
+        "shrinkageKg": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["date", "cycleId", "harvestKg", "notes", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ClimateLog": {
+      "title": "ClimateLog",
+      "description": "Log suhu (°C) dan kelembapan (RH %) kumbung pada jam 07.00, 12.00, dan 15.00.",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "cycleId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "temp07": { "type": "number" },
+        "rh07": { "type": "number" },
+        "temp12": { "type": "number" },
+        "rh12": { "type": "number" },
+        "temp15": { "type": "number" },
+        "rh15": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["date", "cycleId", "temp07", "rh07", "temp12", "rh12", "temp15", "rh15", "notes", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AttendanceLog": {
+      "title": "AttendanceLog",
+      "description": "Log absensi harian dan kalkulasi upah pekerja kumbung.",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "cycleId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "workerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "wageScheme": { "type": "string", "enum": ["Harian", "Per KG"] },
+        "rateSnapshot": { "type": "number" },
+        "workDays": { "type": "number" },
+        "harvestKg": { "type": "number" },
+        "totalWage": { "type": "number" },
+        "paid": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["date", "cycleId", "workerId", "workerName", "wageScheme", "rateSnapshot", "workDays", "harvestKg", "totalWage", "notes", "createdBy", "createdAt", "updatedAt"]
+    },
+    "LandingPageConfig": {
+      "title": "LandingPageConfig",
+      "description": "Konfigurasi publik hero photo, judul, subjudul, tagline, dan opacity overlay pada Landing Page FARMO HUB (dikelola eksklusif oleh Super Admin).",
+      "type": "object",
+      "properties": {
+        "heroImageUrl": { "type": "string", "minLength": 1, "maxLength": 450000 },
+        "heroImageAlt": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "heroTitle": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "heroSubtitle": { "type": "string", "maxLength": 160 },
+        "heroTagline": { "type": "string", "maxLength": 160 },
+        "overlayOpacity": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" }
+      },
+      "required": ["heroImageUrl", "heroImageAlt", "heroTitle", "heroSubtitle", "heroTagline", "overlayOpacity", "updatedAt", "updatedBy"]
+    },
+    "PartnerAnnouncement": {
+      "title": "PartnerAnnouncement",
+      "description": "Pengumuman satu arah dari Super Admin kepada seluruh petani mitra FARMO HUB.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "body": { "type": "string", "minLength": 2, "maxLength": 1500 },
+        "priority": { "type": "string", "enum": ["info", "penting"] },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "body", "priority", "authorName", "createdAt"]
+    },
+    "AuditLogEntry": {
+      "title": "AuditLogEntry",
+      "description": "Log aktivitas immutable untuk audit perubahan transaksi, master data, dan arsip siklus.",
+      "type": "object",
+      "properties": {
+        "timestamp": { "type": "string", "format": "date-time" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "actorRole": { "type": "string", "enum": ["management", "pengelola", "investor"] },
+        "action": { "type": "string", "enum": ["CREATE", "UPDATE", "DELETE", "SETTINGS", "ARCHIVE"] },
+        "entityType": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "entityLabel": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "summary": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["timestamp", "actorUid", "actorName", "actorRole", "action", "entityType", "entityLabel", "summary"]
+    },
+    "CycleSummary": {
+      "title": "CycleSummary",
+      "description": "Ringkasan permanen siklus produksi yang sudah dikunci/diarsipkan agar grafik lintas siklus tetap utuh meski log mentah dibersihkan untuk menghemat kuota 1 GiB Spark.",
+      "type": "object",
+      "properties": {
+        "cycleId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "cycleName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "archivedAt": { "type": "string", "format": "date-time" },
+        "archivedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "purgedRawLogs": { "type": "boolean" },
+        "dateFrom": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "dateTo": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "totalHarvestKg": { "type": "number" },
+        "totalRevenue": { "type": "number" },
+        "totalOpex": { "type": "number" },
+        "totalCapex": { "type": "number" },
+        "netProfit": { "type": "number" },
+        "avgTemp": { "type": "number" },
+        "avgRh": { "type": "number" },
+        "txCount": { "type": "number" },
+        "productionLogCount": { "type": "number" },
+        "climateLogCount": { "type": "number" },
+        "attendanceLogCount": { "type": "number" },
+        "batchCount": { "type": "number" },
+        "totalWage": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cycleId", "cycleName", "archivedAt", "archivedBy", "purgedRawLogs", "dateFrom", "dateTo", "totalHarvestKg", "totalRevenue", "totalOpex", "totalCapex", "netProfit", "avgTemp", "avgRh", "txCount", "productionLogCount", "climateLogCount", "attendanceLogCount", "batchCount", "totalWage", "updatedAt"]
+    },
+    "SystemAnnouncement": {
+      "title": "SystemAnnouncement",
+      "description": "Pengumuman dan broadcast global dari Super Admin ke Dashboard seluruh mitra (bacaan limit(1) hemat kuota Spark).",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "message": { "type": "string", "minLength": 2, "maxLength": 1000 },
+        "type": { "type": "string", "enum": ["info", "warning", "tips"] },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 120 }
+      },
+      "required": ["title", "message", "type", "isActive", "createdAt", "createdBy"]
+    },
+    "SystemGlobalConfig": {
+      "title": "SystemGlobalConfig",
+      "description": "Konfigurasi darurat global platform termasuk sakelar Maintenance Mode, pesan pemeliharaan, dan estimasi selesai.",
+      "type": "object",
+      "properties": {
+        "maintenanceMode": { "type": "boolean" },
+        "maintenanceMessage": { "type": "string", "maxLength": 600 },
+        "estimatedEnd": { "type": "string", "maxLength": 100 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["maintenanceMode", "maintenanceMessage", "updatedAt"]
+    },
+    "LandingContentConfig": {
+      "title": "LandingContentConfig",
+      "description": "Konten CMS publik untuk 4 tab navigasi Landing Page (Ekosistem, Operasional, Akuntansi, Paket SaaS) dalam 1 dokumen ringan untuk menghemat kuota Firebase Spark.",
+      "type": "object",
+      "properties": {
+        "ekosistem": { "type": "object" },
+        "operasional": { "type": "object" },
+        "akuntansi": { "type": "object" },
+        "paketSaas": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["ekosistem", "operasional", "akuntansi", "paketSaas", "updatedAt", "updatedBy"]
+    },
+    "QrisPaymentConfig": {
+      "title": "QrisPaymentConfig",
+      "description": "Konfigurasi QRIS Dinamis client-side (EMVCo raw text string saja, tanpa upload gambar/base64). Dipakai terpisah untuk pembayaran invoice kumbung (tenants/{tenantId}/settings/payment_qris) dan tagihan langganan mitra (platform_config/billing_qris).",
+      "type": "object",
+      "properties": {
+        "rawQrisString": { "type": "string", "maxLength": 1500 },
+        "merchantName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "merchantCity": { "type": "string", "maxLength": 80 },
+        "whatsappNumber": { "type": "string", "maxLength": 25, "pattern": "^[0-9]*$" },
+        "bankLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "isActive": { "type": "boolean" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["rawQrisString", "merchantName", "merchantCity", "whatsappNumber", "bankLabel", "isActive", "updatedBy", "updatedAt"]
+    },
+    "NumberFormatSettings": {
+      "title": "NumberFormatSettings",
+      "description": "Pengaturan presisi desimal (0, 1, 2, atau 3 angka di belakang koma) dan mode pembulatan (round, floor, ceil) per tenant di tenants/{tenantId}/settings/numberFormat.",
+      "type": "object",
+      "properties": {
+        "currencyDecimals": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "quantityDecimals": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "percentDecimals": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "roundingMode": { "type": "string", "enum": ["round", "floor", "ceil"] },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["currencyDecimals", "quantityDecimals", "percentDecimals", "roundingMode", "updatedBy", "updatedAt"]
+    },
+    "Receipt": {
+      "title": "Receipt",
+      "description": "Kwitansi resmi bukti pembayaran yang terhubung 100% ke Invoice, transaksi sumber PJL, dan saldo kas. Tanpa base64 (bukti transfer hanya tautan Google Drive).",
+      "type": "object",
+      "properties": {
+        "receiptNumber": { "type": "string", "minLength": 3, "maxLength": 64 },
+        "sequenceNumber": { "type": "integer", "minimum": 1 },
+        "periodKey": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "invoiceId": { "type": "string", "maxLength": 128 },
+        "invoiceNumber": { "type": "string", "maxLength": 64 },
+        "pelangganId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "penjualId": { "type": "string", "maxLength": 128 },
+        "sellerName": { "type": "string", "maxLength": 120 },
+        "paymentDate": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "amountPaid": { "type": "number", "minimum": 0 },
+        "amountInWords": { "type": "string", "minLength": 1, "maxLength": 320 },
+        "paymentMethodId": { "type": "string", "maxLength": 128 },
+        "paymentMethodName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "paymentType": { "type": "string", "enum": ["DP", "SEBAGIAN", "PELUNASAN"] },
+        "status": { "type": "string", "maxLength": 40 },
+        "description": { "type": "string", "maxLength": 400 },
+        "attachmentUrl": { "type": "string", "maxLength": 500 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "receiptNumber", "sequenceNumber", "periodKey", "invoiceId", "invoiceNumber",
+        "pelangganId", "customerName", "penjualId", "sellerName", "paymentDate",
+        "amountPaid", "amountInWords", "paymentMethodId", "paymentMethodName",
+        "paymentType", "description", "attachmentUrl", "createdBy", "createdAt", "updatedAt"
+      ]
+    },
+    "ProfitSharingSnapshot": {
+      "title": "ProfitSharingSnapshot",
+      "description": "Snapshot tutup buku pembagian hasil (Waterfall 5-Toggle) per investor & periode, dilengkapi tanda tangan SVG vektor ringan (<8KB, tanpa base64) dan integrasi otomatis kas keluar PMD.",
+      "type": "object",
+      "properties": {
+        "periodLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "cycleId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "dateFrom": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "dateTo": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "investorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "investorCode": { "type": "string", "maxLength": 64 },
+        "investorName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "investorPhone": { "type": "string", "maxLength": 30 },
+        "ownershipPct": { "type": "number", "minimum": 0, "maximum": 100 },
+        "baglogCount": { "type": "number", "minimum": 0 },
+        "status": { "type": "string", "enum": ["DRAFT", "SIAP_DIBAGI", "SUDAH_DIBAYAR"] },
+        "config": { "type": "object" },
+        "totalRevenue": { "type": "number", "minimum": 0 },
+        "opexAmount": { "type": "number", "minimum": 0 },
+        "baglogReserveAmount": { "type": "number", "minimum": 0 },
+        "capexDepreciationAmount": { "type": "number", "minimum": 0 },
+        "zakatBeforeAmount": { "type": "number", "minimum": 0 },
+        "netDistributable": { "type": "number", "minimum": 0 },
+        "investorGrossShare": { "type": "number", "minimum": 0 },
+        "zakatAfterAmount": { "type": "number", "minimum": 0 },
+        "principalReturnAmount": { "type": "number", "minimum": 0 },
+        "netPayableToInvestor": { "type": "number", "minimum": 0 },
+        "managerShareAmount": { "type": "number", "minimum": 0 },
+        "pmdTransactionId": { "type": "string", "maxLength": 128 },
+        "pmdTxNumber": { "type": "string", "maxLength": 64 },
+        "paidAt": { "type": "string", "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "signatureSvgPath": { "type": "string", "maxLength": 8000 },
+        "signerName": { "type": "string", "maxLength": 120 },
+        "signedAt": { "type": "string", "maxLength": 64 },
+        "investorConfirmedAt": { "type": "string", "maxLength": 64 },
+        "investorSignatureSvgPath": { "type": "string", "maxLength": 8000 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "periodLabel", "cycleId", "dateFrom", "dateTo",
+        "investorId", "investorCode", "investorName", "investorPhone",
+        "ownershipPct", "baglogCount", "status", "config",
+        "totalRevenue", "opexAmount", "baglogReserveAmount", "capexDepreciationAmount",
+        "zakatBeforeAmount", "netDistributable", "investorGrossShare",
+        "zakatAfterAmount", "principalReturnAmount", "netPayableToInvestor",
+        "managerShareAmount", "pmdTransactionId", "pmdTxNumber", "paidAt",
+        "notes", "signatureSvgPath", "signerName", "signedAt",
+        "investorConfirmedAt", "investorSignatureSvgPath",
+        "createdBy", "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/registrations/{uid}": {
+      "schema": { "$ref": "#/entities/Registration" },
+      "description": "Pendaftaran petani mitra baru menunggu verifikasi admin."
+    },
+    "/userWorkspaces/{uid}": {
+      "schema": { "$ref": "#/entities/UserWorkspace" },
+      "description": "Indeks workspace aktif pengguna."
+    },
+    "/tenants/{tenantId}": {
+      "schema": { "$ref": "#/entities/Tenant" },
+      "description": "Workspace multi-tenant terisolasi per farm jamur tiram."
+    },
+    "/tenants/{tenantId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/TenantMember" },
+      "description": "Anggota dan role RBAC (management, pengelola, investor) dalam tenant."
+    },
+    "/tenants/{tenantId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/TenantSettings" },
+      "description": "Parameter sistem farm (suhu/RH ideal, zakat, bagi hasil, modul opsional, saldo awal)."
+    },
+    "/tenants/{tenantId}/settings/invoiceTemplate": {
+      "schema": { "$ref": "#/entities/InvoiceTemplateSettings" },
+      "description": "Pengaturan desain & tata letak cetak Invoice Penjualan (PDF & PNG) per tenant."
+    },
+    "/tenants/{tenantId}/settings/documentTemplate": {
+      "schema": { "$ref": "#/entities/DocumentTemplateSettings" },
+      "description": "Pengaturan Kop Surat, Logo, Header & Footer global seluruh dokumen cetak & PDF per tenant."
+    },
+    "/tenants/{tenantId}/settings/payment_qris": {
+      "schema": { "$ref": "#/entities/QrisPaymentConfig" },
+      "description": "Pengaturan QRIS Dinamis khusus pembayaran invoice penjualan kumbung per tenant (hanya raw EMVCo text string, tanpa gambar/base64)."
+    },
+    "/tenants/{tenantId}/settings/numberFormat": {
+      "schema": { "$ref": "#/entities/NumberFormatSettings" },
+      "description": "Pengaturan terpusat presisi desimal (0/1/2/3) dan mode pembulatan (round/floor/ceil) untuk mata uang, kuantitas, dan persentase per tenant."
+    },
+    "/tenants/{tenantId}/masterItems/{itemId}": {
+      "schema": { "$ref": "#/entities/MasterItem" },
+      "description": "Semua entitas Master Data (COA, Mapping Akun, Produk Grade A/B/BS, Aset, Pekerja, Pemodal, Pelanggan, Vendor, Siklus)."
+    },
+    "/tenants/{tenantId}/units/{unitId}": {
+      "schema": { "$ref": "#/entities/UnitItem" },
+      "description": "Master Data Satuan pengukuran (STN-001 dst.) untuk sinkronisasi otomatis di seluruh modul transaksi, produk, dan gudang."
+    },
+    "/tenants/{tenantId}/sellers/{sellerId}": {
+      "schema": { "$ref": "#/entities/SellerItem" },
+      "description": "Master Data Penjual (PNJ-001 dst.), terpisah ketat dari Data Pekerja, untuk sinkronisasi Transaksi & Invoice."
+    },
+    "/tenants/{tenantId}/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/ConsolidatedInvoice" },
+      "description": "Dokumen Invoice Gabungan per pelanggan & tanggal/rentang tanggal yang terhubung ke transaksi penjualan (PJL)."
+    },
+    "/tenants/{tenantId}/receipts/{receiptId}": {
+      "schema": { "$ref": "#/entities/Receipt" },
+      "description": "Dokumen Kwitansi Resmi pembayaran yang terhubung otomatis dengan Invoice, transaksi sumber PJL, dan saldo kas."
+    },
+    "/tenants/{tenantId}/profitSharingSnapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/ProfitSharingSnapshot" },
+      "description": "Snapshot tutup buku Profit Sharing (Waterfall 5-Toggle) per investor & periode dengan RBAC khusus investor."
+    },
+    "/tenants/{tenantId}/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Pusat transaksi terintegrasi (9 kode transaksi) untuk jurnal, penjualan, OPEX, CAPEX, dan profit sharing."
+    },
+    "/tenants/{tenantId}/productionLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ProductionLog" },
+      "description": "Pencatatan panen aktual harian, grading A/B/BS, dan susut bobot."
+    },
+    "/tenants/{tenantId}/climateLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ClimateLog" },
+      "description": "Pencatatan suhu & kelembapan kumbung harian (07.00, 12.00, 15.00)."
+    },
+    "/tenants/{tenantId}/attendanceLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AttendanceLog" },
+      "description": "Pencatatan absensi dan perhitungan upah pekerja."
+    },
+    "/tenants/{tenantId}/baglogBatches/{docId}": {
+      "description": "Tracking batch baglog per rak, supplier, umur, flush 1-6, dan estimasi afkir."
+    },
+    "/tenants/{tenantId}/contaminationLogs/{docId}": {
+      "description": "Log kontaminasi Trichoderma, hama, gagal tumbuh untuk hitung survival rate."
+    },
+    "/tenants/{tenantId}/sopTasks/{docId}": {
+      "description": "Checklist harian SOP misting, sanitasi, pengendalian hama, dan shift."
+    },
+    "/tenants/{tenantId}/preOrders/{docId}": {
+      "description": "Pre-Order dan jadwal kirim jamur tiram pelanggan."
+    },
+    "/tenants/{tenantId}/baglogProduction/{docId}": {
+      "description": "Modul Opsional: Produksi baglog mandiri, resep media, dan HPP/baglog."
+    },
+    "/tenants/{tenantId}/processedProducts/{docId}": {
+      "description": "Modul Opsional: Konversi produk olahan turunan (jamur krispi/kaldu/kering)."
+    },
+    "/tenants/{tenantId}/inventoryItems/{docId}": {
+      "description": "Modul Opsional: Inventaris bahan habis pakai dan log maintenance."
+    },
+    "/tenants/{tenantId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Audit trail immutable aktivitas perubahan data workspace."
+    },
+    "/tenants/{tenantId}/cycleSummaries/{cycleId}": {
+      "schema": { "$ref": "#/entities/CycleSummary" },
+      "description": "Ringkasan permanen siklus produksi yang sudah diarsipkan (hemat kuota Spark 1 GiB)."
+    },
+    "/platform_config/{docId}": {
+      "schema": { "$ref": "#/entities/LandingPageConfig" },
+      "description": "Konfigurasi global platform (dokumen landing_page untuk foto & teks hero publik, hanya dapat ditulis oleh Super Admin)."
+    },
+    "/platform_config/billing_qris": {
+      "schema": { "$ref": "#/entities/QrisPaymentConfig" },
+      "description": "Konfigurasi QRIS Dinamis tagihan langganan & perpanjangan mitra FARMO HUB (baca user login, tulis eksklusif Super Admin, terpisah dari QRIS kumbung)."
+    },
+    "/platform_announcements/{annId}": {
+      "schema": { "$ref": "#/entities/PartnerAnnouncement" },
+      "description": "Pengumuman satu arah dari Super Admin ke seluruh mitra FamoHUB."
+    },
+    "/systemAnnouncements/{annId}": {
+      "schema": { "$ref": "#/entities/SystemAnnouncement" },
+      "description": "Broadcast pengumuman global Super Admin yang tampil sebagai banner tipis di Dashboard mitra."
+    },
+    "/systemConfig/{docId}": {
+      "schema": { "$ref": "#/entities/SystemGlobalConfig" },
+      "description": "Konfigurasi global sistem (dokumen global untuk Maintenance Mode darurat)."
+    },
+    "/systemConfig/landingContent": {
+      "schema": { "$ref": "#/entities/LandingContentConfig" },
+      "description": "Dokumen CMS publik tunggal untuk 4 tab navigasi Landing Page (baca publik, tulis eksklusif Super Admin)."
+    }
+  }
+}
